@@ -125,8 +125,8 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
     returns the blocking files with date and duration, for the confirmation dialog the spec asks for.
 - `executeCleanup(dir, plan, stateStore)`: removes the files, then removes exactly those files' entries from the
   state file in one write. A folder scan never removes state entries, so a wrong or half-listed folder cannot
-  wipe the state. Entries left by a crash between the two steps are removed by the next cleanup, which sees
-  them as already deleted.
+  wipe the state. A file that is already gone counts as deleted. A crash between the two steps leaves state
+  entries without a file; the UI shows them as deleted, and nothing else depends on them.
 - The browser cannot read the volume's capacity, so `capacityBytes` comes from `device.totalCapacityBytes` in
   the state file (spec default 31 000 000 000, to be replaced by the real figure from Milestone 1).
 - Tests: the spec's example numbers; a queue containing one `pending` file is blocked and lists exactly that
