@@ -129,18 +129,47 @@ export function toWall(chunk: Chunk, t: number): number {
 }
 
 /**
+ * Where the transcript switches from chunk `prev` to chunk `cur`: which of each chunk's words, by run-audio
+ * time on that chunk's own clock, stay.
+ *
+ * Both chunks transcribe the overlap and time its words independently, so one cut time applied to both clocks
+ * can keep a word twice or drop it. The cut is therefore a word both chunks heard, the matched pair nearest the
+ * overlap's middle: `prev` keeps it, `cur` starts after it. Without a matched pair, the cut is the middle.
+ */
+function cutBetween(prev: ChunkWords, cur: ChunkWords): { keepPrev: (run: number) => boolean; keepCur: (run: number) => boolean } | null {
+  const ov = overlapOf(prev.chunk, cur.chunk);
+  if (!ov) return null;
+  const mid = (ov.from + ov.to) / 2;
+  const inOverlap = (c: ChunkWords) =>
+    c.words.map((w) => ({ text: norm(w.text), run: c.chunk.startSec + w.startSec })).filter((w) => w.run >= ov.from && w.run < ov.to);
+  const curWords = inOverlap(cur);
+  let best: { a: number; b: number; distance: number } | null = null;
+  for (const a of inOverlap(prev)) {
+    for (const b of curWords) {
+      if (a.text !== b.text || Math.abs(a.run - b.run) > MATCH_TOLERANCE_SEC) continue;
+      const distance = Math.abs((a.run + b.run) / 2 - mid);
+      if (!best || distance < best.distance) best = { a: a.run, b: b.run, distance };
+    }
+  }
+  if (!best) return { keepPrev: (run) => run < mid, keepCur: (run) => run >= mid };
+  const { a, b } = best;
+  return { keepPrev: (run) => run <= a, keepCur: (run) => run > b };
+}
+
+/**
  * The words that stay in the transcript, each with the index of the chunk it came from, in chunk time and with
- * Gemini's per-chunk speaker id. The middle of each overlap divides its words between the two chunks.
+ * Gemini's per-chunk speaker id.
  */
 export function keptWords(chunks: ChunkWords[]): { chunkIndex: number; word: Word }[] {
+  const cuts = chunks.slice(1).map((cur, i) => cutBetween(chunks[i]!, cur));
   const out: { chunkIndex: number; word: Word }[] = [];
   chunks.forEach((cur, i) => {
-    const before = i > 0 ? overlapOf(chunks[i - 1]!.chunk, cur.chunk) : null;
-    const after = i + 1 < chunks.length ? overlapOf(cur.chunk, chunks[i + 1]!.chunk) : null;
+    const before = i > 0 ? cuts[i - 1] : null;
+    const after = i < cuts.length ? cuts[i] : null;
     for (const w of cur.words) {
       const run = cur.chunk.startSec + w.startSec;
-      if (before && run < (before.from + before.to) / 2) continue;
-      if (after && run >= (after.from + after.to) / 2) continue;
+      if (before && !before.keepCur(run)) continue;
+      if (after && !after.keepPrev(run)) continue;
       out.push({ chunkIndex: i, word: w });
     }
   });

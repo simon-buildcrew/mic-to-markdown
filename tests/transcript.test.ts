@@ -29,6 +29,19 @@ describe('assembleTranscript', () => {
     expect(t.words.map((w) => w.startSec)).toEqual(words.map((_, i) => 90 + i));
   });
 
+  it('keeps a word near the middle of the overlap once when the two chunks time it on either side', () => {
+    // The overlap is 92-100 s, its middle 96 s. The chunks place "Bericht" at 95.97 s and 96.02 s; both also
+    // heard the words around it.
+    const a: ChunkWords = { chunk: chunk(0, 100), words: [...say('spk_1', 93, 'wir haben den'), { speaker: 'spk_1', startSec: 95.97, endSec: 96.5, text: 'Bericht' }, ...say('spk_1', 97, 'heute fertig')] };
+    const b: ChunkWords = { chunk: chunk(92, 100), words: [...say('spk_1', 1, 'wir haben den'), { speaker: 'spk_1', startSec: 4.02, endSec: 4.5, text: 'Bericht' }, ...say('spk_1', 5, 'heute fertig')] };
+    expect(assembleTranscript([a, b], { policy: 'cautious' }).words.map((w) => w.text)).toEqual(['wir', 'haben', 'den', 'Bericht', 'heute', 'fertig']);
+
+    // The other way round: chunk A after the middle, chunk B before it.
+    a.words[3] = { ...a.words[3]!, startSec: 96.03 };
+    b.words[3] = { ...b.words[3]!, startSec: 3.98 };
+    expect(assembleTranscript([a, b], { policy: 'cautious' }).words.map((w) => w.text)).toEqual(['wir', 'haben', 'den', 'Bericht', 'heute', 'fertig']);
+  });
+
   it('maps timestamps through the ranges, so a gap between two files shows as a jump', () => {
     const c: Chunk = {
       ...chunk(0, 40),

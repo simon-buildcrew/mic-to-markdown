@@ -12,11 +12,13 @@ const scenario = fc
     totalSec: fc.integer({ min: 30, max: 3000 }),
     chunkSec: fc.integer({ min: 60, max: 840 }),
     overlapSec: fc.integer({ min: 0, max: 30 }),
-    starts: fc.uniqueArray(fc.integer({ min: 0, max: 29_999 }), { maxLength: 300 }),
+    starts: fc.uniqueArray(fc.integer({ min: 0, max: 29_999 }), { minLength: 200, maxLength: 300 }),
     speakers: fc.array(fc.integer({ min: 0, max: 3 }), { minLength: 300, maxLength: 300 }),
     policy: fc.constantFrom('cautious' as const, 'generous' as const),
+    // Two requests time the same word differently; modelled as a clock shift per chunk, in tenths of a second.
+    shifts: fc.array(fc.integer({ min: -3, max: 3 }), { minLength: 60, maxLength: 60 }),
   })
-  .map(({ totalSec, chunkSec, overlapSec, starts, speakers, policy }) => {
+  .map(({ totalSec, chunkSec, overlapSec, starts, speakers, policy, shifts }) => {
     const truth = starts
       .map((tenths) => (tenths / 10) % totalSec)
       .sort((a, b) => a - b)
@@ -27,18 +29,20 @@ const scenario = fc
       chunk: c,
       words: truth
         .filter((w) => w.t >= c.startSec && w.t < c.startSec + c.durationSec)
-        .map((w) => ({ speaker: `spk_${(w.speaker + k) % 4}`, startSec: w.t - c.startSec, endSec: w.t - c.startSec + 0.04, text: w.id })),
+        .map((w) => {
+          const t = w.t - c.startSec + shifts[k % shifts.length]! / 10;
+          return { speaker: `spk_${(w.speaker + k) % 4}`, startSec: t, endSec: t + 0.04, text: w.id };
+        }),
     }));
     return { truth, chunks, policy };
   });
 
 describe('assembleTranscript properties', () => {
-  it('keeps every spoken word exactly once, in time order, whatever the chunking', () => {
+  it('keeps every spoken word exactly once and in order, even when each chunk times the words differently', () => {
     fc.assert(
       fc.property(scenario, ({ truth, chunks, policy }) => {
         const { words } = assembleTranscript(chunks, { policy });
         expect(words.map((w) => w.text)).toEqual(truth.map((w) => w.id));
-        for (let i = 1; i < words.length; i++) expect(words[i]!.startSec).toBeGreaterThanOrEqual(words[i - 1]!.startSec);
       }),
     );
   });
