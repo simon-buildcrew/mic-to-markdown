@@ -1,8 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import amiResponse from './fixtures/gemini-transcribe-ami-en2002a.json';
 import { GeminiError, base64, buildTranscriptionRequest, parseTranscription, transcribeChunk, type FetchFn } from '../src/core/geminiClient';
 
-// The response example from https://aistudio.google.com/docs/transcribe, "Parsing transcription output". Probe 1
-// replaces it with a real response once one exists.
+// The first 60 words of a real response to AMI meeting EN2002a; the fixture's _source field says how it was made.
+const AMI_RESPONSE = amiResponse as unknown as {
+  steps: { content: { annotations: { start_offset: string }[] }[] }[];
+};
+
+// The response example from https://aistudio.google.com/docs/transcribe, "Parsing transcription output".
 const DOC_EXAMPLE = {
   id: 'interactions/abc123xyz',
   status: 'completed',
@@ -81,6 +86,17 @@ describe('parseTranscription', () => {
       { speaker: 'spk:0', startSec: 0.1, endSec: 0.4, text: 'Hello' },
       { speaker: 'spk:0', startSec: 0.5, endSec: 0.8, text: 'world' },
     ]);
+  });
+
+  // A real response writes whole seconds as "1s", with no fraction, which the documented example never shows.
+  it('reads a real response, including offsets in whole seconds', () => {
+    const words = parseTranscription(AMI_RESPONSE);
+    expect(words).toHaveLength(60);
+    expect(words[0]).toEqual({ speaker: 'spk:0', startSec: 1, endSec: 1.08, text: 'I' });
+    const whole = AMI_RESPONSE.steps[0]!.content[0]!.annotations.filter((a) => !a.start_offset.includes('.'));
+    expect(whole.length).toBeGreaterThan(0);
+    for (const a of whole) expect(words).toContainEqual(expect.objectContaining({ startSec: Number(a.start_offset.slice(0, -1)) }));
+    for (const w of words) expect(w.speaker).toMatch(/^spk:\d+$/);
   });
 
   it('reads words from every step and content part, skipping other annotations', () => {

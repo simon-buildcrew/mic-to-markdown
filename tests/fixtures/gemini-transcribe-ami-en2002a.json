@@ -1,0 +1,642 @@
+{
+ "_source": "First 60 words of a real gemini-transcribe-1 response, 2026-12-18, to the first 14 minutes of AMI meeting EN2002a (Array1-01, CC BY 4.0, https://groups.inf.ed.ac.uk/ami/corpus/). The full response had 2507 words; the rest was cut to keep the fixture small.",
+ "id": "v1_Chc1TGdrYTdHc0x2V2lrZFVQbnNYYmtRRRIXNUxna2E3R3NMdldpa2RVUG5zWGJrUUU",
+ "status": "completed",
+ "usage": {
+  "total_tokens": 24262,
+  "total_input_tokens": 21001,
+  "input_tokens_by_modality": [
+   {
+    "modality": "text",
+    "tokens": 1
+   },
+   {
+    "modality": "audio",
+    "tokens": 21000
+   }
+  ],
+  "total_cached_tokens": 0,
+  "total_output_tokens": 3261,
+  "total_tool_use_tokens": 0,
+  "total_thought_tokens": 0,
+  "initial_input_tokens": 21001
+ },
+ "created": "2026-12-18T04:39:18Z",
+ "updated": "2026-12-18T04:39:18Z",
+ "service_tier": "standard",
+ "steps": [
+  {
+   "content": [
+    {
+     "text": "I wonder how much of the meeting is talking about the stuff at the meetings. Yeah, exactly. Yeah, yeah. Oh, well, can we start? Okay. Okay. Right. So Should we need to talk about it? Should we just go around and everyone says what they what they've been doing? Has anybody done anything? None whatsoever. Yeah. Okay. Sounds like you've",
+     "annotations": [
+      {
+       "start_index": 0,
+       "end_index": 1,
+       "text": "I",
+       "start_offset": "1s",
+       "end_offset": "1.080s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 2,
+       "end_index": 8,
+       "text": "wonder",
+       "start_offset": "1.080s",
+       "end_offset": "1.240s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 9,
+       "end_index": 12,
+       "text": "how",
+       "start_offset": "1.240s",
+       "end_offset": "1.360s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 13,
+       "end_index": 17,
+       "text": "much",
+       "start_offset": "1.360s",
+       "end_offset": "1.480s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 18,
+       "end_index": 20,
+       "text": "of",
+       "start_offset": "1.480s",
+       "end_offset": "1.560s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 21,
+       "end_index": 24,
+       "text": "the",
+       "start_offset": "1.560s",
+       "end_offset": "1.680s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 25,
+       "end_index": 32,
+       "text": "meeting",
+       "start_offset": "1.680s",
+       "end_offset": "2.040s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 33,
+       "end_index": 35,
+       "text": "is",
+       "start_offset": "2.040s",
+       "end_offset": "2.240s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 36,
+       "end_index": 43,
+       "text": "talking",
+       "start_offset": "2.240s",
+       "end_offset": "2.560s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 44,
+       "end_index": 49,
+       "text": "about",
+       "start_offset": "2.560s",
+       "end_offset": "2.720s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 50,
+       "end_index": 53,
+       "text": "the",
+       "start_offset": "2.720s",
+       "end_offset": "2.840s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 54,
+       "end_index": 59,
+       "text": "stuff",
+       "start_offset": "2.840s",
+       "end_offset": "3s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 60,
+       "end_index": 62,
+       "text": "at",
+       "start_offset": "3s",
+       "end_offset": "3.080s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 63,
+       "end_index": 66,
+       "text": "the",
+       "start_offset": "3.080s",
+       "end_offset": "3.200s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 67,
+       "end_index": 76,
+       "text": "meetings.",
+       "start_offset": "3.200s",
+       "end_offset": "3.680s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 77,
+       "end_index": 82,
+       "text": "Yeah,",
+       "start_offset": "3.680s",
+       "end_offset": "3.880s",
+       "speaker": "spk:1",
+       "language_code": "km",
+       "type": "word_info"
+      },
+      {
+       "start_index": 83,
+       "end_index": 91,
+       "text": "exactly.",
+       "start_offset": "3.880s",
+       "end_offset": "4.560s",
+       "speaker": "spk:1",
+       "language_code": "km",
+       "type": "word_info"
+      },
+      {
+       "start_index": 92,
+       "end_index": 97,
+       "text": "Yeah,",
+       "start_offset": "4.560s",
+       "end_offset": "4.840s",
+       "speaker": "spk:1",
+       "language_code": "ko",
+       "type": "word_info"
+      },
+      {
+       "start_index": 98,
+       "end_index": 103,
+       "text": "yeah.",
+       "start_offset": "4.840s",
+       "end_offset": "4.920s",
+       "speaker": "spk:1",
+       "language_code": "ko",
+       "type": "word_info"
+      },
+      {
+       "start_index": 104,
+       "end_index": 107,
+       "text": "Oh,",
+       "start_offset": "6.520s",
+       "end_offset": "6.960s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 108,
+       "end_index": 113,
+       "text": "well,",
+       "start_offset": "6.960s",
+       "end_offset": "7.240s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 114,
+       "end_index": 117,
+       "text": "can",
+       "start_offset": "7.240s",
+       "end_offset": "7.320s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 118,
+       "end_index": 120,
+       "text": "we",
+       "start_offset": "7.320s",
+       "end_offset": "7.440s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 121,
+       "end_index": 127,
+       "text": "start?",
+       "start_offset": "7.440s",
+       "end_offset": "8.600s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 128,
+       "end_index": 133,
+       "text": "Okay.",
+       "start_offset": "8.600s",
+       "end_offset": "8.680s",
+       "speaker": "spk:2",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 134,
+       "end_index": 139,
+       "text": "Okay.",
+       "start_offset": "9s",
+       "end_offset": "11.920s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 140,
+       "end_index": 146,
+       "text": "Right.",
+       "start_offset": "11.920s",
+       "end_offset": "13.240s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 147,
+       "end_index": 149,
+       "text": "So",
+       "start_offset": "13.240s",
+       "end_offset": "13.300s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 150,
+       "end_index": 156,
+       "text": "Should",
+       "start_offset": "13.300s",
+       "end_offset": "13.480s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 157,
+       "end_index": 159,
+       "text": "we",
+       "start_offset": "13.480s",
+       "end_offset": "13.640s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 160,
+       "end_index": 164,
+       "text": "need",
+       "start_offset": "13.640s",
+       "end_offset": "13.880s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 165,
+       "end_index": 167,
+       "text": "to",
+       "start_offset": "13.880s",
+       "end_offset": "14.160s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 168,
+       "end_index": 172,
+       "text": "talk",
+       "start_offset": "14.160s",
+       "end_offset": "14.360s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 173,
+       "end_index": 178,
+       "text": "about",
+       "start_offset": "14.360s",
+       "end_offset": "14.600s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 179,
+       "end_index": 182,
+       "text": "it?",
+       "start_offset": "14.600s",
+       "end_offset": "15.440s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 183,
+       "end_index": 189,
+       "text": "Should",
+       "start_offset": "15.440s",
+       "end_offset": "15.600s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 190,
+       "end_index": 192,
+       "text": "we",
+       "start_offset": "15.600s",
+       "end_offset": "15.720s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 193,
+       "end_index": 197,
+       "text": "just",
+       "start_offset": "15.720s",
+       "end_offset": "15.880s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 198,
+       "end_index": 200,
+       "text": "go",
+       "start_offset": "15.880s",
+       "end_offset": "16.040s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 201,
+       "end_index": 207,
+       "text": "around",
+       "start_offset": "16.040s",
+       "end_offset": "16.400s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 208,
+       "end_index": 211,
+       "text": "and",
+       "start_offset": "16.400s",
+       "end_offset": "16.800s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 212,
+       "end_index": 220,
+       "text": "everyone",
+       "start_offset": "16.800s",
+       "end_offset": "17.200s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 221,
+       "end_index": 225,
+       "text": "says",
+       "start_offset": "17.200s",
+       "end_offset": "17.440s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 226,
+       "end_index": 230,
+       "text": "what",
+       "start_offset": "17.440s",
+       "end_offset": "17.640s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 231,
+       "end_index": 235,
+       "text": "they",
+       "start_offset": "17.640s",
+       "end_offset": "18.160s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 236,
+       "end_index": 240,
+       "text": "what",
+       "start_offset": "18.160s",
+       "end_offset": "18.360s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 241,
+       "end_index": 248,
+       "text": "they've",
+       "start_offset": "18.360s",
+       "end_offset": "18.560s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 249,
+       "end_index": 253,
+       "text": "been",
+       "start_offset": "18.560s",
+       "end_offset": "18.720s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 254,
+       "end_index": 260,
+       "text": "doing?",
+       "start_offset": "18.720s",
+       "end_offset": "18.880s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 261,
+       "end_index": 264,
+       "text": "Has",
+       "start_offset": "19.100s",
+       "end_offset": "19.200s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 265,
+       "end_index": 272,
+       "text": "anybody",
+       "start_offset": "19.200s",
+       "end_offset": "19.480s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 273,
+       "end_index": 277,
+       "text": "done",
+       "start_offset": "19.480s",
+       "end_offset": "19.680s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 278,
+       "end_index": 287,
+       "text": "anything?",
+       "start_offset": "19.680s",
+       "end_offset": "21.520s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 288,
+       "end_index": 292,
+       "text": "None",
+       "start_offset": "21.520s",
+       "end_offset": "21.760s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 293,
+       "end_index": 304,
+       "text": "whatsoever.",
+       "start_offset": "21.760s",
+       "end_offset": "25.880s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 305,
+       "end_index": 310,
+       "text": "Yeah.",
+       "start_offset": "25.880s",
+       "end_offset": "26.480s",
+       "speaker": "spk:1",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 311,
+       "end_index": 316,
+       "text": "Okay.",
+       "start_offset": "26.480s",
+       "end_offset": "27.120s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 317,
+       "end_index": 323,
+       "text": "Sounds",
+       "start_offset": "27.120s",
+       "end_offset": "27.320s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 324,
+       "end_index": 328,
+       "text": "like",
+       "start_offset": "27.320s",
+       "end_offset": "27.440s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      },
+      {
+       "start_index": 329,
+       "end_index": 335,
+       "text": "you've",
+       "start_offset": "27.440s",
+       "end_offset": "27.600s",
+       "speaker": "spk:0",
+       "language_code": "en",
+       "type": "word_info"
+      }
+     ],
+     "type": "text"
+    }
+   ],
+   "type": "model_output"
+  }
+ ],
+ "object": "interaction",
+ "model": "gemini-transcribe-1"
+}
