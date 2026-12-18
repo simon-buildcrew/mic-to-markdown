@@ -119,7 +119,7 @@ export function linkSpeakers(chunks: ChunkWords[], policy: LinkPolicy): { labels
 }
 
 /** Wall-clock seconds since the session start for a time inside the chunk's audio. */
-function toWall(chunk: Chunk, t: number): number {
+export function toWall(chunk: Chunk, t: number): number {
   let range = chunk.ranges[0]!;
   for (const r of chunk.ranges) if (r.chunkOffsetSec <= t) range = r;
   return range.wallStartSec + (t - range.chunkOffsetSec);
