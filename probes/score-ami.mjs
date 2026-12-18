@@ -1,6 +1,8 @@
-// Scores both speaker-linking policies on probe runs over AMI meeting EN2002a and prints the result as JSON.
+// Scores the speaker-linking variants on probe runs over AMI meetings and prints the result as JSON.
 //
-//   node probes/score-ami.mjs <dir with EN2002a.{A,B,C,D}.words.xml> <probe out dir>...
+//   node probes/score-ami.mjs <dir with <meeting>.{A,B,C,D}.words.xml> <probe out dir>...
+//
+// Each run's meeting is read from its records' `audio` file name, such as EN2002a.Array1-01.wav.
 //
 // The words files come from the AMI manual annotations (ami_public_manual_1.6.2.zip, folder ann/words).
 // score.ts is TypeScript, so it is loaded through Vite's module loader.
@@ -48,9 +50,15 @@ function oneRequest({ chunk, words }, truth) {
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
 try {
   const { parseAmiWords, wordTruth, scoreLinking } = await server.ssrLoadModule('/probes/score.ts');
-  const ref = ['A', 'B', 'C', 'D'].flatMap((s) => parseAmiWords(readFileSync(`${wordsDir}/EN2002a.${s}.words.xml`, 'utf8'), s));
-  const truth = wordTruth(ref);
-  const out = { referenceWords: ref.length };
+  const references = new Map();
+  const referenceOf = (meeting) => {
+    if (!references.has(meeting)) {
+      const ref = ['A', 'B', 'C', 'D'].flatMap((s) => parseAmiWords(readFileSync(`${wordsDir}/${meeting}.${s}.words.xml`, 'utf8'), s));
+      references.set(meeting, { words: ref.length, truth: wordTruth(ref) });
+    }
+    return references.get(meeting);
+  };
+  const out = {};
   for (const dir of runs) {
     const files = readdirSync(dir)
       .filter((f) => /^chunk-\d+\.json$/.test(f))
@@ -59,9 +67,13 @@ try {
       const d = JSON.parse(readFileSync(`${dir}/${f}`, 'utf8'));
       // Committed records store each word as an array in the order of `wordFields`, to keep them small.
       const words = d.wordFields ? d.words.map((w) => Object.fromEntries(d.wordFields.map((k, i) => [k, w[i]]))) : d.words;
-      return { chunk: d.chunk, words };
+      return { chunk: d.chunk, words, audio: d.audio };
     });
+    const meeting = chunks[0].audio.split('.')[0];
+    const { words: referenceWords, truth } = referenceOf(meeting);
     out[basename(dir)] = {
+      meeting,
+      referenceWords,
       chunks: chunks.length,
       speakersPerChunk: chunks.map((c) => new Set(c.words.map((w) => w.speaker)).size),
       // Gemini's own diarization error in each chunk: its speakers mapped to their true person by majority.
@@ -73,8 +85,13 @@ try {
       ...(chunks.length === 1 ? oneRequest(chunks[0], truth) : {}),
       cautious: scoreLinking(chunks, truth, 'cautious'),
       generous: scoreLinking(chunks, truth, 'generous'),
+      // The cautious rule with a stricter vote: at least 5 matching overlap words before two speakers are linked.
+      cautiousMin5: scoreLinking(chunks, truth, 'cautious', { minVotes: 5 }),
     };
   }
+  // A single meeting's reference size, also at the top level, where the first pages built on these scores read it.
+  const meetings = new Set(Object.values(out).map((r) => r.meeting));
+  if (meetings.size === 1) out.referenceWords = Object.values(out)[0].referenceWords;
   console.log(JSON.stringify(out, null, 2));
 } finally {
   await server.close();

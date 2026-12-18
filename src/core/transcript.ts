@@ -56,7 +56,15 @@ function overlapOf(a: Chunk, b: Chunk): { from: number; to: number } | null {
 
 const firstAppearance = (words: Word[]) => [...new Set(words.map((w) => w.speaker))];
 
-export function linkSpeakers(chunks: ChunkWords[], policy: LinkPolicy): { labels: Record<string, string>[]; links: SpeakerLink[] } {
+/**
+ * `minVotes`: how many of a speaker's overlap words must match one speaker of the previous chunk before the two
+ * are linked; a speaker with fewer gets a new label.
+ */
+export function linkSpeakers(
+  chunks: ChunkWords[],
+  policy: LinkPolicy,
+  { minVotes = MIN_VOTES }: { minVotes?: number } = {},
+): { labels: Record<string, string>[]; links: SpeakerLink[] } {
   let next = 1;
   const fresh = () => `S${next++}`;
   const labels: Record<string, string>[] = [];
@@ -83,7 +91,7 @@ export function linkSpeakers(chunks: ChunkWords[], policy: LinkPolicy): { labels
           if (match) tally.set(match.speaker, (tally.get(match.speaker) ?? 0) + 1);
         }
         for (const [prevSpeaker, votes] of tally) {
-          if (votes >= MIN_VOTES && votes * 2 > own.length) {
+          if (votes >= minVotes && votes * 2 > own.length) {
             candidates.push({ speaker, label: labels[i - 1]![prevSpeaker]!, votes, words: own.length });
           }
         }

@@ -62,7 +62,7 @@ function majority(votes: (string | undefined)[]): string | undefined {
   return best;
 }
 
-export function scoreLinking(chunks: ChunkWords[], truthOf: Truth, policy: LinkPolicy) {
+export function scoreLinking(chunks: ChunkWords[], truthOf: Truth, policy: LinkPolicy, linkOptions: { minVotes?: number } = {}) {
   // The true person of each chunk speaker, by majority over all of that speaker's words in the chunk.
   const personOf = chunks.map(({ chunk, words }) => {
     const votes = new Map<string, (string | undefined)[]>();
@@ -70,7 +70,7 @@ export function scoreLinking(chunks: ChunkWords[], truthOf: Truth, policy: LinkP
     return new Map([...votes].map(([s, v]) => [s, majority(v)]));
   });
 
-  const { labels, links } = linkSpeakers(chunks, policy);
+  const { labels, links } = linkSpeakers(chunks, policy, linkOptions);
 
   // A label stands for the person of the chunk speaker that first received it. The first chunk's labels have
   // no link entry, so owners are read from `labels`.

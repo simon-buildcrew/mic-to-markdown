@@ -123,4 +123,11 @@ describe('linkSpeakers', () => {
     const b = { chunk: B, words: say('spk_1', 2, 'ja') };
     expect(linkSpeakers([a, b], 'cautious').labels[1]).toEqual({ spk_1: 'S2' });
   });
+
+  it('links on four matching words by default, and not when at least five are required', () => {
+    const a = { chunk: A, words: say('spk_1', 72, 'wer reviewt das heute') };
+    const b = { chunk: B, words: say('spk_1', 2, 'wer reviewt das heute') };
+    expect(linkSpeakers([a, b], 'cautious').labels[1]).toEqual({ spk_1: 'S1' });
+    expect(linkSpeakers([a, b], 'cautious', { minVotes: 5 }).labels[1]).toEqual({ spk_1: 'S2' });
+  });
 });
