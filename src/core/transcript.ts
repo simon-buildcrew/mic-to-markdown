@@ -125,25 +125,31 @@ export function toWall(chunk: Chunk, t: number): number {
   return range.wallStartSec + (t - range.chunkOffsetSec);
 }
 
-/** The session's words in order, with session-wide speaker labels and wall-clock times. */
-export function assembleTranscript(chunks: ChunkWords[], opts: { policy: LinkPolicy }): { words: Word[]; links: SpeakerLink[] } {
-  const { labels, links } = linkSpeakers(chunks, opts.policy);
-  const out: Word[] = [];
+/**
+ * The words that stay in the transcript, each with the index of the chunk it came from, in chunk time and with
+ * Gemini's per-chunk speaker id. The middle of each overlap divides its words between the two chunks.
+ */
+export function keptWords(chunks: ChunkWords[]): { chunkIndex: number; word: Word }[] {
+  const out: { chunkIndex: number; word: Word }[] = [];
   chunks.forEach((cur, i) => {
     const before = i > 0 ? overlapOf(chunks[i - 1]!.chunk, cur.chunk) : null;
     const after = i + 1 < chunks.length ? overlapOf(cur.chunk, chunks[i + 1]!.chunk) : null;
     for (const w of cur.words) {
       const run = cur.chunk.startSec + w.startSec;
-      // The middle of each overlap divides its words between the two chunks.
       if (before && run < (before.from + before.to) / 2) continue;
       if (after && run >= (after.from + after.to) / 2) continue;
-      out.push({
-        ...w,
-        speaker: labels[i]![w.speaker]!,
-        startSec: toWall(cur.chunk, w.startSec),
-        endSec: toWall(cur.chunk, w.endSec),
-      });
+      out.push({ chunkIndex: i, word: w });
     }
   });
-  return { words: out, links };
+  return out;
+}
+
+/** The session's words in order, with session-wide speaker labels and wall-clock times. */
+export function assembleTranscript(chunks: ChunkWords[], opts: { policy: LinkPolicy }): { words: Word[]; links: SpeakerLink[] } {
+  const { labels, links } = linkSpeakers(chunks, opts.policy);
+  const words = keptWords(chunks).map(({ chunkIndex, word: w }) => {
+    const chunk = chunks[chunkIndex]!.chunk;
+    return { ...w, speaker: labels[chunkIndex]![w.speaker]!, startSec: toWall(chunk, w.startSec), endSec: toWall(chunk, w.endSec) };
+  });
+  return { words, links };
 }
