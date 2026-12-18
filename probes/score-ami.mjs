@@ -1,6 +1,6 @@
 // Scores the speaker-linking variants on probe runs over AMI meetings and prints the result as JSON.
 //
-//   node probes/score-ami.mjs <dir with <meeting>.{A,B,C,D}.words.xml> <probe out dir>...
+//   node probes/score-ami.mjs <dir with <meeting>.{A,B,C,D}.words.xml or <SBCnnn>.trn> <probe out dir>...
 //
 // Each run's meeting is read from its records' `audio` file name, such as EN2002a.Array1-01.wav.
 //
@@ -49,11 +49,15 @@ function oneRequest({ chunk, words }, truth) {
 
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
 try {
-  const { parseAmiWords, wordTruth, scoreLinking } = await server.ssrLoadModule('/probes/score.ts');
+  const { parseAmiWords, parseSbcTrn, wordTruth, scoreLinking } = await server.ssrLoadModule('/probes/score.ts');
   const references = new Map();
   const referenceOf = (meeting) => {
     if (!references.has(meeting)) {
-      const ref = ['A', 'B', 'C', 'D'].flatMap((s) => parseAmiWords(readFileSync(`${wordsDir}/${meeting}.${s}.words.xml`, 'utf8'), s));
+      // Santa Barbara corpus conversations (SBC006, ...) come with one .trn transcript; AMI meetings with one
+      // words file per person A to D.
+      const ref = /^SBC\d+$/.test(meeting)
+        ? parseSbcTrn(readFileSync(`${wordsDir}/${meeting}.trn`, 'utf8'))
+        : ['A', 'B', 'C', 'D'].flatMap((s) => parseAmiWords(readFileSync(`${wordsDir}/${meeting}.${s}.words.xml`, 'utf8'), s));
       references.set(meeting, { words: ref.length, truth: wordTruth(ref) });
     }
     return references.get(meeting);

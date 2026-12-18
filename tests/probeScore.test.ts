@@ -2,7 +2,7 @@
 // It decides which policy Simon is shown as better, so it is tested like product code.
 
 import { describe, expect, it } from 'vitest';
-import { parseAmiWords, scoreLinking, turnTruth, wordTruth, type RefWord } from '../probes/score';
+import { parseAmiWords, parseSbcTrn, scoreLinking, turnTruth, wordTruth, type RefWord } from '../probes/score';
 import type { ChunkWords } from '../src/core/transcript';
 import type { Chunk } from '../src/core/wavHeader';
 
@@ -26,6 +26,33 @@ function heard(c: Chunk, ref: RefWord[], ids: Record<string, string>): ChunkWord
     .map((w) => ({ speaker: ids[w.speaker]!, startSec: w.startSec - c.startSec, endSec: w.endSec - c.startSec, text: w.text }));
   return { chunk: c, words };
 }
+
+describe('parseSbcTrn', () => {
+  // Lines as the Santa Barbara corpus writes them: start, end, speaker (blank continues the previous one), text
+  // with transcription marks for pauses, breaths, laughter, overlap brackets and lengthened sounds.
+  const TRN = [
+    '0.000\t2.000\tPATRICK:\t... (SNIFF)= .. (Hx)= %Ow.',
+    '2.000\t4.000\tCORINNA:\t.. Is he still a virgin?',
+    '4.000\t6.000\t\tw=as [he] .. @',
+    '6.000\t7.000\t>ENV:\t((TV))',
+    '7.000\t9.000\tPATRICK:\t[2he bought a hook2]er.',
+    // Older files separate start and end with a space and pad the speaker cell.
+    '9.00 10.00\tALINA:  \t[(TSK) Well you know],',
+  ].join('\r\n');
+
+  it('keeps spoken words with their speaker, spread over each line, and drops marks and non-speakers', () => {
+    const words = parseSbcTrn(TRN);
+    expect(words.map((w) => `${w.speaker}:${w.text}`)).toEqual([
+      'PATRICK:Ow',
+      'CORINNA:Is', 'CORINNA:he', 'CORINNA:still', 'CORINNA:a', 'CORINNA:virgin',
+      'CORINNA:was', 'CORINNA:he',
+      'PATRICK:he', 'PATRICK:bought', 'PATRICK:a', 'PATRICK:hooker',
+      'ALINA:Well', 'ALINA:you', 'ALINA:know',
+    ]);
+    // Five words over 2.000 to 4.000 s start 0.4 s apart.
+    expect(words.filter((w) => w.speaker === 'CORINNA').slice(0, 5).map((w) => w.startSec)).toEqual([2, 2.4, 2.8, 3.2, 3.6]);
+  });
+});
 
 describe('parseAmiWords', () => {
   it('reads timed words, decodes entities, and skips untimed entries and non-words', () => {

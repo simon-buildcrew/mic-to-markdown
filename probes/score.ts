@@ -32,6 +32,43 @@ export function parseAmiWords(xml: string, speaker: string): RefWord[] {
   return out;
 }
 
+/**
+ * The words of a Santa Barbara corpus `.trn` transcript (https://www.linguistics.ucsb.edu/research/santa-barbara-corpus-spoken-american-english).
+ *
+ * Each line is one intonation unit: start and end in seconds, the speaker (blank: the previous line's speaker),
+ * and text with transcription marks. The file gives no word times, so a line's words are spread evenly over it.
+ *
+ * Dropped:
+ * - speakers starting with `>`, such as `>ENV`, which are not people;
+ * - vocal noises in parentheses, such as `(H)` or `(SNIFF)`;
+ * - laughter `@`, pauses `..`, overlap brackets `[2 2]`, lengthening `=`, `%`, and voice-quality tags `<VOX VOX>`.
+ */
+export function parseSbcTrn(trn: string): RefWord[] {
+  const out: RefWord[] = [];
+  let speaker = '';
+  for (const line of trn.split(/\r?\n/)) {
+    // Start and end are separated by a tab, or by a space in older files.
+    const m = /^\s*([\d.]+)\s+([\d.]+)\t([^\t]*)\t(.*)$/.exec(line);
+    if (!m) continue;
+    const [, start, end, who, text] = m;
+    if (who!.trim()) speaker = who!.trim().replace(/:$/, '');
+    if (!speaker || speaker.startsWith('>')) continue;
+    const words = text!
+      .split(/\s+/)
+      .map((t) => t.replace(/\[\d*|\d*\]/g, ''))
+      .filter((t) => !t.startsWith('(') && !/^<[A-Z]+$|^[A-Z]+>$/.test(t))
+      .map((t) => t.replace(/[^\p{L}\p{N}'-]/gu, '').replace(/^-+|-+$/g, ''))
+      .filter((t) => t.length > 0);
+    const from = Number(start);
+    const step = (Number(end) - from) / Math.max(words.length, 1);
+    words.forEach((t, i) => {
+      const s = Math.round((from + i * step) * 1000) / 1000;
+      out.push({ speaker, startSec: s, endSec: Math.round((s + step) * 1000) / 1000, text: t });
+    });
+  }
+  return out;
+}
+
 /** The true person who said a word with this text at session time `startSec`, or undefined when unknown. */
 export type Truth = (text: string, startSec: number) => string | undefined;
 
