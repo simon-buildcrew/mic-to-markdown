@@ -19,9 +19,11 @@ def compact(raw: dict) -> dict:
     body = json.loads(raw["responses"][-1]["body"])
     out = {k: v for k, v in raw.items() if k not in ("responses", "words")}
     out["responses"] = [{"status": r["status"]} for r in raw["responses"]]
-    out["response"] = {k: body.get(k) for k in ("status", "usage", "model", "service_tier", "created")}
+    # A failed chunk has `error` instead of words; its last body is Gemini's error object.
+    keys = ("error",) if "error" in raw else ("status", "usage", "model", "service_tier", "created")
+    out["response"] = {k: body.get(k) for k in keys}
     out["wordFields"] = WORD_FIELDS
-    out["words"] = [[w[k] for k in WORD_FIELDS] for w in raw["words"]]
+    out["words"] = [[w[k] for k in WORD_FIELDS] for w in raw.get("words", [])]
     return out
 
 
