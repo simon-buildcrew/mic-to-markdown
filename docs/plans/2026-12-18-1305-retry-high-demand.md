@@ -40,6 +40,8 @@ What the records show (`docs/probes/2026-12-18*/**/chunk-N.json`, field `respons
   20 minutes. Transcription may take longer for it.
 - If all of them fail, the transcript is still written, and the stretch that is missing is marked with a note
   that says how many seconds are missing.
+- If no chunk of the session got a single word and one got no answer (offline, a used-up quota, an outage),
+  nothing is written and the session fails, so it can run again.
 
 ## Design
 
@@ -94,6 +96,8 @@ What the records show (`docs/probes/2026-12-18*/**/chunk-N.json`, field `respons
 - The same cut applies to every chunk without words: one refused throughout, or one answered without words.
 - The files the note falls in keep it in `errorMessage`, so the cleanup asks before deleting them. Running the
   session again needs the existing transcript overwritten (`TranscriptExistsError`, as today).
+- When no chunk has a word and one got no answer, `transcribeSession` throws a transient `GeminiError` with
+  that chunk's status and writes neither transcript nor state. A recording silent throughout is still written.
 - An error that is not retryable on the first request (a 400 that is not a refusal, an answer that cannot be
   parsed) still fails the session: it would fail again on every request.
 
@@ -104,8 +108,8 @@ What the records show (`docs/probes/2026-12-18*/**/chunk-N.json`, field `respons
 - Requests: up to 20 per chunk's first request, plus up to 16 further requests of up to 4 attempts each. If
   503s count against the daily 300, one chunk in a long spell can use 20 of them.
 - The user sees no progress while a request waits; progress reporting belongs to the UI milestone.
-- Open: a session in which every chunk fails (offline, a quota, a spell of hours) waits about 22 minutes per
-  chunk and then writes a transcript of notes only, its files marked transcribed.
+- A session in which every chunk fails (offline, a quota, a spell of hours) still waits about 22 minutes per
+  chunk before it fails.
 
 ## Tests, written first
 
@@ -126,7 +130,8 @@ What the records show (`docs/probes/2026-12-18*/**/chunk-N.json`, field `respons
   - a chunk answered without words gets its note cut the same way;
   - a chunk's first request is sent with `maxAttempts` 20 and a further request with 4;
   - a 400 without code `safety` on a first request still rejects the session;
-  - cancelling while a first request fails rejects with the abort, and nothing is written.
+  - cancelling while a first request fails rejects with the abort, and nothing is written;
+  - no chunk answered: the session rejects with a transient 503 and nothing is written.
 - `pipeline.property.test.ts`: one planned chunk may get no answer at all; every spoken word is still in the
   transcript or inside a note.
 

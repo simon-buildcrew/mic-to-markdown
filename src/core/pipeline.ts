@@ -355,6 +355,13 @@ export async function transcribeSession(
   }
   signal?.throwIfAborted();
   const transcribed = parts.map((p) => p.cw);
+  // Offline, after a used-up quota or in an outage, every chunk fails; a transcript of notes alone would mark
+  // every file transcribed. A recording that is silent throughout is still written.
+  const failed = parts.flatMap((p) => p.holes).find((h) => h.why === 'failed');
+  if (failed && transcribed.every((cw) => cw.words.length === 0)) {
+    const why = failed.status ? `HTTP ${failed.status}` : 'no response';
+    throw new GeminiError(`Gemini transcribed no word of the session (${why}); nothing was written.`, failed.status, undefined, true);
+  }
 
   const warnings: { atSec: number; text: string }[] = [];
   /** The notes for each file a noted stretch lies in. */

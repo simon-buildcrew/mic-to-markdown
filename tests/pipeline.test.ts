@@ -322,6 +322,15 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
     expect(t.words.map((w) => w.sec)).toEqual([...spoken(0, 300), ...spoken(720, 800)]);
   });
 
+  // Offline, a used-up quota or an outage: a transcript of notes alone would mark every file transcribed.
+  it('writes nothing when no chunk got a word and one got no answer, so the session can run again', async () => {
+    const c = conversation(SET, { fail: (r) => (isFullChunk(r) || r.startSec === 720 ? 503 : undefined) });
+    const err = await transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm' }).catch((e: unknown) => e);
+    expect(err).toMatchObject({ status: 503, transient: true });
+    expect(c.transcript()).toBeUndefined();
+    expect(c.state().sessions).toEqual({});
+  });
+
   it('notes a first chunk without an answer from the start up to where the second chunk begins', async () => {
     const t = await run({ fail: (r) => (r.startSec === 0 && isFullChunk(r) ? 503 : undefined) });
     expect(t.notes).toEqual([{ fromSec: 0, toSec: 240, text: expect.stringMatching(/^Gemini did not answer for the next 240 s/) }]);
