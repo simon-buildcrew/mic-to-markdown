@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { TranscriptExistsError, transcribeSession, workspaceWriter, type PipelineDeps, type SessionInput } from '../src/core/pipeline';
+import { TranscriptExistsError, geminiTranscriber, transcribeSession, workspaceWriter, type PipelineDeps, type SessionInput } from '../src/core/pipeline';
+import type { FetchFn } from '../src/core/geminiClient';
 import { FakeDir } from './fixtures/fakeDir';
 import { serializeState, type StateStore } from '../src/core/stateStore';
 import type { State } from '../src/core/types';
@@ -127,11 +128,12 @@ describe('transcribeSession', () => {
     expect(f.getState().files['a_orig.wav']!.status).toBe('pending');
   });
 
-  it('notes a chunk that has no words over its whole length', async () => {
+  it('notes a chunk that has no words, up to where the next chunk starts', async () => {
     const f = fakes({ silentFrom: 0 });
     const long = { ...SETTINGS, chunkDurationSec: 120 };
     await transcribeSession(session(), long, f.deps, { policy: 'cautious', model: 'm' });
-    expect([...f.written.values()][0]).toMatch(/> Note \[00:00:00\]: chunk 1 has no words for the next 120 s/);
+    // Chunks at 0 and 112 s; the first chunk's note ends where the second, noted on its own, starts.
+    expect([...f.written.values()][0]).toMatch(/> Note \[00:00:00\]: chunk 1 has no words for the next 112 s/);
   });
 });
 
@@ -301,10 +303,23 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
   it('writes the transcript when a chunk gets no answer, and notes only what its neighbours did not hear', async () => {
     const t = await run({ fail: (r) => (r.startSec === 240 && isFullChunk(r) ? 503 : undefined) });
     expect(t.words.map((w) => w.sec)).toEqual([...spoken(0, 300), ...spoken(480, 800)]);
-    expect(t.notes).toEqual([{ fromSec: 300, toSec: 480, text: 'Gemini did not answer for the next 180 s (HTTP 503); that part is missing.' }]);
+    expect(t.notes).toEqual([
+      { fromSec: 300, toSec: 480, text: 'Gemini did not answer for the next 180 s (HTTP 503); that part is missing. Speakers after it have new labels.' },
+    ]);
     // 300-480 s lies in both files: f0 holds 0-400 s, f1 400-800 s.
     expect(t.state().files['f0_orig.wav']!.errorMessage).toMatch(/did not answer/);
     expect(t.state().files['f1_orig.wav']!.errorMessage).toMatch(/did not answer/);
+  });
+
+  // The chunk at 240 s notes up to where the chunk at 480 s starts, and that one from its start on: the two notes
+  // meet, and add up to what is missing.
+  it('gives two neighbouring chunks without an answer notes that do not overlap', async () => {
+    const t = await run({ fail: (r) => ((r.startSec === 240 || r.startSec === 480) && isFullChunk(r) ? 503 : undefined) });
+    expect(t.notes.map(({ fromSec, toSec }) => [fromSec, toSec])).toEqual([
+      [300, 480],
+      [480, 720],
+    ]);
+    expect(t.words.map((w) => w.sec)).toEqual([...spoken(0, 300), ...spoken(720, 800)]);
   });
 
   it('notes a first chunk without an answer from the start up to where the second chunk begins', async () => {
@@ -394,5 +409,19 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
     expect(t.notes).toEqual([]);
     expect(t.words.map((w) => w.sec)).toEqual(spoken(0, 800));
     expectOnePersonPerLabel(t.words);
+  });
+});
+
+describe('geminiTranscriber', () => {
+  it('passes the attempts the pipeline asks for on to the client', async () => {
+    let calls = 0;
+    const fetchFn: FetchFn = async () => {
+      calls++;
+      return new Response('{}', { status: 503 });
+    };
+    const transcribe = geminiTranscriber({ apiKey: 'k', sleep: async () => {} }, fetchFn);
+    const chunk = { runIndex: 0, startSec: 0, durationSec: 1 } as Chunk;
+    await expect(transcribe(new Uint8Array([1]), chunk, undefined, { maxAttempts: 3 })).rejects.toMatchObject({ status: 503 });
+    expect(calls).toBe(3);
   });
 });

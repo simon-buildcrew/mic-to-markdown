@@ -20,6 +20,11 @@ declare const __PROBE__: {
   /** The run stops before a chunk that would take the audio sent past this many minutes. */
   maxAudioMin: number;
   vocabulary: string[];
+  /**
+   * The client's attempts per chunk. 4 by default, as in the records of 2026-12-18, so a sweep of 10 chunks fits
+   * the hour the test may run; the app makes 20.
+   */
+  maxAttempts: number;
   live: boolean;
   apiKey: string;
 };
@@ -62,7 +67,7 @@ it('probe', async () => {
       };
       const t1 = performance.now();
       try {
-        record.words = await transcribeChunk(mp3, { apiKey: p.apiKey, customVocabulary: p.vocabulary }, recordingFetch);
+        record.words = await transcribeChunk(mp3, { apiKey: p.apiKey, customVocabulary: p.vocabulary, maxAttempts: p.maxAttempts }, recordingFetch);
       } catch (e) {
         record.error = String(e);
       }

@@ -26,7 +26,7 @@ What the records show (`docs/probes/2026-12-18*/**/chunk-N.json`, field `respons
 - The failures follow the time, not the audio. IS1000b's first 14 minutes (the chunk at 0 s, identical in
   every run) got four 503s on each of three passes of the 8 s run, were answered in the 30, 60, 90 and 120 s
   runs, and again at 12:05 UTC after one 503 (`docs/probes/2026-12-18-retry/IS1000b-chunk0/`).
-- A 503 took 6 to 8 s to arrive: the two records with four 503s took 39 and 49 s, of which 14 to 17 s was
+- A 503 took 5.5 to 9 s to arrive: the two records with four 503s took 39 and 49 s, of which 14 to 17 s was
   waiting.
 - Neither the 503 nor the 200 carries a `Retry-After` header the browser can read, and the 503 body has no
   retry delay. The 12:05 UTC probe recorded every readable header: `content-encoding`, `content-length`,
@@ -50,14 +50,16 @@ What the records show (`docs/probes/2026-12-18*/**/chunk-N.json`, field `respons
   so the waits decide the elapsed time.
 - The wait starts at `BACKOFF_BASE_MS` = 5 s, doubles, and is capped at `MAX_BACKOFF_MS` = 75 s, plus up to 1 s
   of jitter: 5, 10, 20, 40, 75, 75, ... s. The 19 waits before the 20th attempt add up to 1,200 s; with 20
-  answers of about 7 s, the last attempt starts after about 22 minutes.
+  answers of 5.5 to 9 s, the last attempt starts after 22 to 23 minutes.
 - Starting at 5 s keeps the first minute to about four attempts of 21,000 tokens, under the 100,000 tokens per
   minute even if failed requests count.
-- A 429 whose body names a delay (`error.details[]` with `@type` ending in `RetryInfo` and `retryDelay` like
-  `"37s"`, or a message containing "retry in 37s") waits at least that long. A delay over
-  `MAX_SERVER_DELAY_MS` (10 minutes) is thrown at once: it is a daily quota, which no wait in the session fixes.
-  The shape follows Gemini's documented error details and `_extract_retry_delay` in bc-eval-library's
-  `gemini_voter.py`; no 429 from this endpoint has been seen, so the test fixes the shape.
+- An error response that names a delay (`error.details[]` with `@type` ending in `RetryInfo` and `retryDelay`
+  like `"37s"`, or a message containing "retry in 37s") waits at least that long.
+- A 429 for a per-day quota is thrown at once, not transient: no wait in the session fixes it. It is
+  recognised by a `QuotaFailure` detail whose `quotaId` contains "PerDay", since such an error was reported with
+  a `retryDelay` of 1 s on other Gemini models, and by a delay over `MAX_SERVER_DELAY_MS` (10 minutes).
+- The shape follows Gemini's documented error details and `_extract_retry_delay` in bc-eval-library's
+  `gemini_voter.py`; no 429 from this endpoint has been seen, so the tests fix the shape.
 - Other errors are not retried, as today; a refusal (400 `safety`) still fails at once.
 - At 45% per attempt and 20 attempts, independent failures would leave 1 chunk request in 8 million
   unanswered. Spells make it more; a spell would have to last over 20 minutes.
@@ -68,18 +70,27 @@ What the records show (`docs/probes/2026-12-18*/**/chunk-N.json`, field `respons
   refused piece, stretches sent again) get `EXTRA_MAX_ATTEMPTS` = 4, as today: there can be 16 of them per
   chunk, and 16 long windows would hold one chunk for hours and spend half a day's requests. A further request
   that fails gets a note, as it does now.
-- `PipelineDeps.transcribe(mp3, chunk, signal, { maxAttempts })` passes the count through; the app's wiring
-  hands it to `transcribeChunk`.
+- `PipelineDeps.transcribe(mp3, chunk, signal, { maxAttempts })` passes the count through.
+  `geminiTranscriber(opts, fetch)` builds that function from `transcribeChunk`, so the app's wiring cannot drop
+  the count.
+- The probes keep 4 attempts unless `PROBE_MAX_ATTEMPTS` says otherwise, so a sweep of 10 chunks fits the
+  hour its test may run and its records compare with the earlier ones.
 
 ### 3. When a chunk's first request still fails
 
 - `recoverChunk` treats it like a failed further request: no words, and a "failed" hole over the whole chunk.
   The session goes on and the transcript is written.
 - The note covers only what no neighbour heard. Its neighbours keep their overlap words (`cutBetween` cuts
-  nothing next to a chunk without words), so `transcribeSession` cuts every note of a chunk without words to
-  the stretch between the previous chunk's end and the next chunk's start, where those have words. A
-  14-minute chunk with 60 s overlaps gets a note of 12 minutes: "Gemini did not answer for the next 720 s
-  (HTTP 503); that part is missing."
+  nothing next to a chunk without words), so `transcribeSession` cuts every note of a chunk without words:
+  - from the previous chunk's end, if that chunk has words;
+  - to the next chunk's start, always: that chunk's words or its own note cover the rest, so two neighbouring
+    chunks without words get notes that meet and do not overlap.
+
+  A 14-minute chunk with 60 s overlaps gets a note of 12 minutes: "Gemini did not answer for the next 720 s
+  (HTTP 503); that part is missing. Speakers after it have new labels."
+- The last sentence is added when words follow: speakers are linked only between neighbouring chunks, so
+  nobody after the chunk is tied to anybody before it.
+- A stretch of up to 60 s without words at a neighbour's edge stays unnoted, as anywhere else in a chunk.
 - The same cut applies to every chunk without words: one refused throughout, or one answered without words.
 - The files the note falls in keep it in `errorMessage`, so the cleanup asks before deleting them. Running the
   session again needs the existing transcript overwritten (`TranscriptExistsError`, as today).
@@ -93,6 +104,8 @@ What the records show (`docs/probes/2026-12-18*/**/chunk-N.json`, field `respons
 - Requests: up to 20 per chunk's first request, plus up to 16 further requests of up to 4 attempts each. If
   503s count against the daily 300, one chunk in a long spell can use 20 of them.
 - The user sees no progress while a request waits; progress reporting belongs to the UI milestone.
+- Open: a session in which every chunk fails (offline, a quota, a spell of hours) waits about 22 minutes per
+  chunk and then writes a transcript of notes only, its files marked transcribed.
 
 ## Tests, written first
 

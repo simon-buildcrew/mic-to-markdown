@@ -6,7 +6,7 @@
 // transcribed with no transcript anywhere, and the cleanup would then delete it.
 
 import { isNotFound, type DirHandle } from './fs';
-import { GeminiError, MAX_ATTEMPTS, isRefusal } from './geminiClient';
+import { GeminiError, MAX_ATTEMPTS, isRefusal, transcribeChunk, type FetchFn, type TranscriptionOptions } from './geminiClient';
 import { renderMarkdown } from './markdown';
 import type { StateStore } from './stateStore';
 import { assembleTranscript, firstAppearance, keptWords, linkPair, sameWord, toWall, type ChunkWords, type LinkPolicy, type Word } from './transcript';
@@ -27,7 +27,10 @@ export interface SessionInput {
 
 export interface PipelineDeps {
   encode(wav: Blob, signal?: AbortSignal): Promise<Uint8Array>;
-  /** Word times are seconds into the chunk's audio. `maxAttempts` counts the client's retries of 503s and the like. */
+  /**
+   * Word times are seconds into the chunk's audio. `maxAttempts`: attempts in all, the first included, for a
+   * request answered 429, 5xx or not at all. `geminiTranscriber` forwards it.
+   */
   transcribe(mp3: Uint8Array, chunk: Chunk, signal?: AbortSignal, opts?: { maxAttempts: number }): Promise<Word[]>;
   /** Throws TranscriptExistsError rather than replace a transcript, unless built to overwrite. */
   writeTranscript(fileName: string, text: string): Promise<void>;
@@ -164,9 +167,10 @@ export interface RecoverContext {
  * - Answered with a silent span: the span, with up to `overlapSec` of audio on each side, is sent again on its
  *   own, and its words fill the span. A request sent to fill a span is never re-sent for its own silent spans,
  *   and a span whose request would be the whole piece is only noted: identical audio gets an identical answer.
- * - A request Gemini fails after the client's retries (503, 429, the network) leaves its stretch out with a
- *   note; for the chunk's first request, that is the whole chunk. Any other error on the first request fails
- *   the session, since every request of the same audio would fail alike.
+ * - A further request that fails leaves its stretch out with a note. The chunk's first request does so only
+ *   when its error is `transient` (503, 429, the network, after the client's retries); then the note covers
+ *   the whole chunk. Any other error on the first request fails the session, since every request of the same
+ *   audio would fail alike.
  *
  * A further request's speakers are mapped onto the chunk's by `linkPair` over the audio both heard. One that
  * cannot be mapped keeps an id of its own, `<id>#<request number>`.
@@ -274,17 +278,21 @@ export async function recoverChunk(chunk: Chunk, ctx: RecoverContext): Promise<P
 }
 
 /**
- * The stretch of chunk `i`, on its clock, that its neighbours in the same run did not hear. Next to a chunk
- * without words, a neighbour keeps all its words of the overlap, so a note there would mark words the
- * transcript has. A neighbour without words heard nothing.
+ * The stretch a note of chunk `i`, a chunk without words, covers, on its clock:
+ *
+ * - from the end of the previous chunk in its run, if that one has words: next to a chunk without words, a
+ *   neighbour keeps all its words of the overlap, so a note there would mark words the transcript has;
+ * - up to where the next chunk in its run starts: that chunk's words or its own note cover the rest.
+ *
+ * A stretch of up to COVERAGE_GAP_SEC without words at a neighbour's edge is not noted, as anywhere else.
  */
 function unheard(cws: ChunkWords[], i: number): [number, number] {
   const { chunk } = cws[i]!;
-  const heard = (n: ChunkWords | undefined): n is ChunkWords => n?.chunk.runIndex === chunk.runIndex && n.words.length > 0;
+  const inRun = (n: ChunkWords | undefined): n is ChunkWords => n?.chunk.runIndex === chunk.runIndex;
   const prev = cws[i - 1];
   const next = cws[i + 1];
-  const from = heard(prev) ? prev.chunk.startSec + prev.chunk.durationSec - chunk.startSec : 0;
-  const to = heard(next) ? next.chunk.startSec - chunk.startSec : chunk.durationSec;
+  const from = inRun(prev) && prev.words.length > 0 ? prev.chunk.startSec + prev.chunk.durationSec - chunk.startSec : 0;
+  const to = inRun(next) ? next.chunk.startSec - chunk.startSec : chunk.durationSec;
   return [Math.max(0, from), Math.min(chunk.durationSec, to)];
 }
 
@@ -354,6 +362,10 @@ export async function transcribeSession(
   for (const [i, { cw, holes }] of parts.entries()) {
     const noWords = cw.words.length === 0;
     const gaps = notesOf(cw.chunk, i, noWords, holes, noWords ? unheard(transcribed, i) : undefined);
+    // Speakers are linked only between neighbouring chunks, so nobody after a chunk without words is tied to
+    // anybody before it.
+    const last = gaps[gaps.length - 1];
+    if (noWords && last && transcribed.slice(i + 1).some((c) => c.words.length > 0)) last.text += ' Speakers after it have new labels.';
     for (const g of gaps) {
       warnings.push({ atSec: toWall(g.piece, g.fromSec), text: g.text });
       for (const r of subChunk(g.piece, g.fromSec, g.toSec).ranges) {
@@ -427,4 +439,15 @@ export function workspaceWriter(dir: DirHandle, opts: { overwrite?: boolean } = 
     await w.write(text);
     await w.close();
   };
+}
+
+/**
+ * `PipelineDeps.transcribe` for the Gemini API: `transcribeChunk` with the attempts the pipeline asks for, a
+ * chunk's first request many, its further requests few.
+ */
+export function geminiTranscriber(
+  opts: TranscriptionOptions & { apiKey: string; sleep?: (ms: number) => Promise<void> },
+  fetchFn: FetchFn,
+): PipelineDeps['transcribe'] {
+  return (mp3, _chunk, signal, attempts) => transcribeChunk(mp3, { ...opts, signal, maxAttempts: attempts?.maxAttempts }, fetchFn);
 }

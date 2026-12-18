@@ -22,6 +22,7 @@ export default defineConfig({
       maxChunks: Number(env.PROBE_MAX_CHUNKS ?? 1),
       maxAudioMin: Number(env.PROBE_MAX_AUDIO_MIN ?? 0),
       vocabulary: env.PROBE_VOCABULARY ? env.PROBE_VOCABULARY.split(',') : [],
+      maxAttempts: Number(env.PROBE_MAX_ATTEMPTS ?? 4),
       live: env.PROBE_LIVE === '1',
       apiKey: env.PROBE_LIVE === '1' ? (env.GEMINI_PROBE_KEY ?? '') : '',
     }),

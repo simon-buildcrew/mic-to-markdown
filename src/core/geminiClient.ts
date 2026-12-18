@@ -11,17 +11,17 @@ export const TRANSCRIBE_MODEL = 'gemini-transcribe-1';
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
 /**
- * Attempts in all, the first included, unless the caller asks for fewer. 429, 5xx, network errors and an
+ * Attempts in all, the first included, unless the caller passes `maxAttempts`. 429, 5xx, network errors and an
  * unreadable body are retried; any other error is not. gemini-transcribe-1 answers 503 "high demand" to about
- * 45% of attempts, in spells of several minutes, so the retries are spread over about 20 minutes.
+ * 45% of attempts, in spells of several minutes, so the attempts are spread over about 22 minutes.
  */
 export const MAX_ATTEMPTS = 20;
 /** The wait before the first retry; each later wait doubles up to MAX_BACKOFF_MS, plus up to a second of jitter. */
 const BACKOFF_BASE_MS = 5000;
 const MAX_BACKOFF_MS = 75_000;
 /**
- * A 429 that asks for a longer wait than this is a daily quota: no wait inside a session ends it, so it is not
- * retried.
+ * A 429 that asks for a longer wait than this is taken to be a quota no wait inside a session ends, and is not
+ * retried. A per-day quota is also recognised by its quota id, since its error can name a delay of a second.
  */
 const MAX_SERVER_DELAY_MS = 10 * 60_000;
 
@@ -123,14 +123,26 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
 
 const retryable = (status: number) => status === 429 || status >= 500;
 
+/** `error` of a Gemini API error response, as far as the client reads it. */
+interface ErrorBody {
+  message?: string;
+  code?: unknown;
+  details?: { '@type'?: string; retryDelay?: string; violations?: { quotaId?: string }[] }[];
+}
+
 /**
  * The wait an error response asks for, in ms: a `RetryInfo` detail's `retryDelay` such as "37s", or else
  * "retry in 37s" in the message, as the Gemini API's quota errors carry.
  */
-function serverDelayMs(error: { message?: string; details?: { '@type'?: string; retryDelay?: string }[] } | undefined): number | undefined {
+function serverDelayMs(error: ErrorBody | undefined): number | undefined {
   const info = error?.details?.find((d) => d['@type']?.endsWith('RetryInfo'))?.retryDelay;
   const m = (info && /^(\d+(?:\.\d+)?)s$/.exec(info)) || /retry in (\d+(?:\.\d+)?)s/i.exec(error?.message ?? '');
   return m ? Number(m[1]) * 1000 : undefined;
+}
+
+/** Whether a `QuotaFailure` detail names a per-day quota, such as `GenerateRequestsPerDayPerProjectPerModel-FreeTier`. */
+function perDayQuota(error: ErrorBody | undefined): boolean {
+  return !!error?.details?.some((d) => d['@type']?.endsWith('QuotaFailure') && d.violations?.some((v) => v.quotaId?.includes('PerDay')));
 }
 
 export async function transcribeChunk(
@@ -176,18 +188,20 @@ export async function transcribeChunk(
       }
       return parseTranscription(body);
     }
-    const { detail, code, delay } = await res.text().then(
+    const { detail, code, delay, perDay } = await res.text().then(
       (t) => {
         try {
-          const error = (JSON.parse(t) as { error?: Parameters<typeof serverDelayMs>[0] & { code?: unknown } }).error;
-          return { detail: error?.message ?? t, code: typeof error?.code === 'string' ? error.code : undefined, delay: serverDelayMs(error) };
+          const error = (JSON.parse(t) as { error?: ErrorBody }).error;
+          const code = typeof error?.code === 'string' ? error.code : undefined;
+          return { detail: error?.message ?? t, code, delay: serverDelayMs(error), perDay: perDayQuota(error) };
         } catch {
-          return { detail: t, code: undefined, delay: undefined };
+          return { detail: t, code: undefined, delay: undefined, perDay: false };
         }
       },
-      () => ({ detail: '', code: undefined, delay: undefined }),
+      () => ({ detail: '', code: undefined, delay: undefined, perDay: false }),
     );
-    const again = retryable(res.status) && (delay ?? 0) <= MAX_SERVER_DELAY_MS;
+    const quota = res.status === 429 && (perDay || (delay ?? 0) > MAX_SERVER_DELAY_MS);
+    const again = retryable(res.status) && !quota;
     lastError = new GeminiError(`Gemini API ${res.status}: ${detail}`, res.status, code, again);
     if (!again) throw lastError;
     asked = delay;

@@ -176,7 +176,8 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
   and the key in `x-goog-api-key`.
   - Retries 429, 5xx and network errors, including a 200 whose body is not JSON, up to `maxAttempts`, 20 by
     default: waits of 5 s doubling to 75 s, about 22 minutes in all. A 429 that names a delay waits at least that
-    long, and one that asks for more than 10 minutes (a daily quota) is not retried. Any other error fails the
+    long; one for a per-day quota (`QuotaFailure` quota id with "PerDay") or asking for more than 10 minutes is
+    not retried. Any other error fails the
     chunk. The error says whether it was `transient`. Cancelling stops before the next attempt. Details:
     `2026-12-18-1305-retry-high-demand.md`.
   - The documented example has no inline audio part; `{type: "audio", mime_type: "audio/mp3", data}` follows the

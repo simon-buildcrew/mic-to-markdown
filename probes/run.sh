@@ -5,7 +5,7 @@
 #   probes/run.sh <audio.wav> <out-dir> [live]
 #
 # Settings: PROBE_CHUNK_SEC, PROBE_OVERLAP_SEC, PROBE_FIRST_CHUNK, PROBE_MAX_CHUNKS, PROBE_MAX_AUDIO_MIN
-# (required when live), PROBE_VOCABULARY (comma-separated).
+# (required when live), PROBE_VOCABULARY (comma-separated), PROBE_MAX_ATTEMPTS (4; the app makes 20).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export PROBE_AUDIO="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"

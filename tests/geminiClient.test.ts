@@ -150,12 +150,11 @@ describe('transcribeChunk', () => {
     expect(fail.calls).toHaveLength(20);
   });
 
-  // 19 waits of 5 s doubling to a cap of 75 s add up to 1,200 s: with a 503 taking about 7 s to arrive, the
-  // 20 attempts span about 22 minutes, long enough to outlast the spells of 503s seen in the probes.
   describe('with the jitter at zero', () => {
     beforeEach(() => void vi.spyOn(Math, 'random').mockReturnValue(0));
     afterEach(() => vi.restoreAllMocks());
 
+    // The waits add up to 1,200 s; with a 503 taking 5.5 to 9 s to arrive, the 20 attempts span about 22 minutes.
     it('waits 5 s, doubling up to 75 s, before each of 19 retries', async () => {
       const waits: number[] = [];
       const f = fakeFetch([...Array.from({ length: 19 }, () => json(503, {})), json(200, DOC_EXAMPLE)]);
@@ -198,7 +197,49 @@ describe('transcribeChunk', () => {
       expect(waits).toEqual([12500]);
     });
 
-    // A delay of an hour is the daily quota: no wait inside a session ends it, and the next chunk would hit it too.
+    it('never waits less than the backoff when a response names a shorter delay', async () => {
+      const waits: number[] = [];
+      const f = fakeFetch([json(503, {}), quota('1s'), json(200, DOC_EXAMPLE)]);
+      await transcribeChunk(new Uint8Array([1]), { ...OPTS, sleep: async (ms) => void waits.push(ms) }, f.fetchFn);
+      expect(waits).toEqual([5000, 10000]);
+    });
+
+    it('waits a named delay only once, not again after a later error that names none', async () => {
+      const waits: number[] = [];
+      const f = fakeFetch([quota('37s'), new TypeError('network'), json(200, DOC_EXAMPLE)]);
+      await transcribeChunk(new Uint8Array([1]), { ...OPTS, sleep: async (ms) => void waits.push(ms) }, f.fetchFn);
+      expect(waits).toEqual([37000, 10000]);
+    });
+
+    it('waits out a long delay that a 503 names, rather than giving up', async () => {
+      const waits: number[] = [];
+      const f = fakeFetch([json(503, { error: { code: 503, message: 'busy', details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '900s' }] } }), json(200, DOC_EXAMPLE)]);
+      await expect(transcribeChunk(new Uint8Array([1]), { ...OPTS, sleep: async (ms) => void waits.push(ms) }, f.fetchFn)).resolves.toHaveLength(2);
+      expect(waits).toEqual([900000]);
+    });
+
+    // A per-day quota error can name a delay of a second (seen on other Gemini models); its quota id tells it
+    // from a per-minute one. No 429 from gemini-transcribe-1 has been recorded.
+    it('fails at once, as not transient, when a 429 is for a per-day quota', async () => {
+      const f = fakeFetch([
+        json(429, {
+          error: {
+            code: 429,
+            message: 'You exceeded your current quota. Please retry in 1s.',
+            details: [
+              { '@type': 'type.googleapis.com/google.rpc.QuotaFailure', violations: [{ quotaId: 'GenerateRequestsPerDayPerProjectPerModel-FreeTier' }] },
+              { '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '1s' },
+            ],
+          },
+        }),
+        json(200, DOC_EXAMPLE),
+      ]);
+      const err = await transcribeChunk(new Uint8Array([1]), OPTS, f.fetchFn).catch((e: unknown) => e);
+      expect((err as GeminiError).transient).toBe(false);
+      expect(f.calls).toHaveLength(1);
+    });
+
+    // A wait that long is taken to be a quota that no wait inside a session ends.
     it('fails at once, as not transient, when a 429 asks for more than 10 minutes', async () => {
       const f = fakeFetch([quota('3600s'), json(200, DOC_EXAMPLE)]);
       const err = await transcribeChunk(new Uint8Array([1]), OPTS, f.fetchFn).catch((e: unknown) => e);
@@ -208,8 +249,7 @@ describe('transcribeChunk', () => {
     });
   });
 
-  // `transient` tells the pipeline whether a later request of the same audio may succeed: it then notes the
-  // stretch and goes on, and otherwise fails the session.
+  // `transient`: whether a later request of the same audio may succeed.
   it.each([
     { name: 'a 503 on every attempt', responses: () => Array.from({ length: 4 }, () => json(503, {})), transient: true },
     { name: 'a network error on every attempt', responses: () => Array.from({ length: 4 }, () => new TypeError('network')), transient: true },

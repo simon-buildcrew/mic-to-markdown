@@ -62,11 +62,11 @@ export function conversation(settings: Settings, faults: ConversationFaults = {}
       const n = requests.length;
       const end = chunk.startSec + chunk.durationSec;
       requests.push({ startSec: chunk.startSec, durationSec: chunk.durationSec, maxAttempts: opts?.maxAttempts });
+      const status = faults.fail?.({ startSec: chunk.startSec, durationSec: chunk.durationSec });
+      if (status) throw new GeminiError(`Gemini API ${status}: high demand`, status, undefined, status === 429 || status >= 500);
       if ((faults.refusedSecs ?? []).some((s) => s >= chunk.startSec && s < end)) {
         throw new GeminiError('Gemini API 400: The model output could not be generated.', 400, 'safety');
       }
-      const status = faults.fail?.({ startSec: chunk.startSec, durationSec: chunk.durationSec });
-      if (status) throw new GeminiError(`Gemini API ${status}: high demand`, status, undefined, status === 429 || status >= 500);
       const dropped = faults.drop?.({ startSec: chunk.startSec, durationSec: chunk.durationSec });
       const shift = (n % 3) * 0.1;
       const words: Word[] = [];
