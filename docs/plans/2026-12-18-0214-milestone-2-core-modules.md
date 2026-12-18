@@ -271,7 +271,7 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 
 - Key: a Gemini Developer API key from Simon's own project "Default Gemini Project"
   (`gen-lang-client-0368685143`), on the free tier, kept in the macOS keychain item
-  `mic-to-markdown-gemini-probe` and deleted after the probes (Simon, 2026-12-18).
+  `mic-to-markdown-gemini-probe`, and kept for the first weeks of use (Simon, 2026-12-18).
   - Free-tier content stays out of Google's training for users in the EEA, Switzerland and the UK: the Gemini API
     terms (https://aistudio.google.com/docs/terms, effective 2026-03-23) apply the paid tier's "How Google uses
     your data" to "unpaid quota in the Gemini API" for them. Elsewhere the free tier's content is used to improve
