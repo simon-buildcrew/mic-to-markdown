@@ -20,9 +20,19 @@ export class GeminiError extends Error {
     message: string,
     /** The HTTP status, when the API answered at all. */
     readonly status?: number,
+    /** `error.code` of the response body when it is a word, such as `safety`; numeric codes repeat the status. */
+    readonly code?: string,
   ) {
     super(message);
   }
+}
+
+/**
+ * Gemini declined to transcribe the audio because its output would contain words its policy blocks. Every
+ * attempt on the same audio is refused again; shorter stretches of it often are not.
+ */
+export function isRefusal(e: unknown): boolean {
+  return e instanceof GeminiError && e.status === 400 && e.code === 'safety';
 }
 
 /** btoa over slices: spreading a 7 MB array into String.fromCharCode at once overflows the call stack. */
@@ -137,17 +147,18 @@ export async function transcribeChunk(
       }
       return parseTranscription(body);
     }
-    const detail = await res.text().then(
+    const { detail, code } = await res.text().then(
       (t) => {
         try {
-          return (JSON.parse(t) as { error?: { message?: string } }).error?.message ?? t;
+          const error = (JSON.parse(t) as { error?: { message?: string; code?: unknown } }).error;
+          return { detail: error?.message ?? t, code: typeof error?.code === 'string' ? error.code : undefined };
         } catch {
-          return t;
+          return { detail: t, code: undefined };
         }
       },
-      () => '',
+      () => ({ detail: '', code: undefined }),
     );
-    lastError = new GeminiError(`Gemini API ${res.status}: ${detail}`, res.status);
+    lastError = new GeminiError(`Gemini API ${res.status}: ${detail}`, res.status, code);
     if (!retryable(res.status)) throw lastError;
   }
   throw lastError!;

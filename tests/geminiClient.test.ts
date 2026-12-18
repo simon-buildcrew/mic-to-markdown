@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import amiResponse from './fixtures/gemini-transcribe-ami-en2002a.json';
-import { GeminiError, base64, buildTranscriptionRequest, parseTranscription, transcribeChunk, type FetchFn } from '../src/core/geminiClient';
+import { GeminiError, base64, buildTranscriptionRequest, isRefusal, parseTranscription, transcribeChunk, type FetchFn } from '../src/core/geminiClient';
 
 // The first 60 words of a real response to AMI meeting EN2002a; the fixture's _source field says how it was made.
 const AMI_RESPONSE = amiResponse as unknown as {
@@ -164,6 +164,25 @@ describe('transcribeChunk', () => {
     expect((err as GeminiError).status).toBe(400);
     expect((err as Error).message).toContain('Invalid audio');
     expect(f.calls).toHaveLength(1);
+  });
+
+  // The body is the one gemini-transcribe-1 sent for a refused chunk of a recorded conversation (Santa Barbara
+  // corpus SBC044), message shortened. Its code is a string; other errors carry the HTTP status as a number.
+  it('reads a safety refusal as a refusal, after one attempt', async () => {
+    const f = fakeFetch([json(400, { error: { message: 'The model output could not be generated. This output contains sensitive words.', code: 'safety' } })]);
+    const err = await transcribeChunk(new Uint8Array([1]), OPTS, f.fetchFn).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GeminiError);
+    expect((err as GeminiError).code).toBe('safety');
+    expect(isRefusal(err)).toBe(true);
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it('does not read other 400s as a refusal', async () => {
+    const f = fakeFetch([json(400, { error: { code: 400, message: 'Invalid audio', status: 'INVALID_ARGUMENT' } })]);
+    const err = await transcribeChunk(new Uint8Array([1]), OPTS, f.fetchFn).catch((e: unknown) => e);
+    expect((err as GeminiError).code).toBeUndefined();
+    expect(isRefusal(err)).toBe(false);
+    expect(isRefusal(new Error('safety'))).toBe(false);
   });
 
   it('does not retry once cancelled', async () => {
