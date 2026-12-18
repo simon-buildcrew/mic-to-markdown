@@ -23,7 +23,7 @@ const ascii = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
 // GUID tail shared by the KSDATAFORMAT_SUBTYPE_PCM and _IEEE_FLOAT sub-formats.
 const SUBFORMAT_TAIL = [0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71];
 
-export function buildWav(spec: WavSpec = {}): Uint8Array {
+export function buildWav(spec: WavSpec = {}): Uint8Array<ArrayBuffer> {
   const audioFormat = spec.audioFormat ?? 3;
   const sampleRate = spec.sampleRate ?? 48000;
   const numChannels = spec.numChannels ?? 1;

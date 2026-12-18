@@ -97,7 +97,7 @@ export function parseWavHeader(bytes: ArrayBuffer, fileSize: number, name = 'fil
   throw new Error(`${name}: no data chunk in the first ${bytes.byteLength} bytes`);
 }
 
-export function buildWavHeader(format: WavFormat, dataBytes: number): Uint8Array {
+export function buildWavHeader(format: WavFormat, dataBytes: number): Uint8Array<ArrayBuffer> {
   const out = new Uint8Array(44);
   const view = new DataView(out.buffer);
   const put = (at: number, s: string) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
