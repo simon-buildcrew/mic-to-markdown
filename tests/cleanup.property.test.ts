@@ -10,14 +10,24 @@ const folder = fc
     fc.record({
       sizeBytes: fc.integer({ min: 1, max: 400_000_000 }),
       status: fc.constantFrom<FileRecord['status'] | 'missing'>('transcribed', 'transcribed', 'pending', 'error', 'skipped', 'missing'),
+      // A transcribed record that does not fit: a coverage note, or another file's size or modified time.
+      flaw: fc.constantFrom<'none' | 'note' | 'size' | 'modified'>('none', 'none', 'none', 'note', 'size', 'modified'),
     }),
     { minLength: 1, maxLength: 120 },
   )
   .map((recs) => {
-    const files: WavEntry[] = recs.map((r, i) => ({ name: `audio_${String(i).padStart(4, '0')}_orig.wav`, sizeBytes: r.sizeBytes, startedAtMs: i * 1000, durationSec: 1 }));
+    const files: WavEntry[] = recs.map((r, i) => ({ name: `audio_${String(i).padStart(4, '0')}_orig.wav`, sizeBytes: r.sizeBytes, startedAtMs: i * 1000, lastModifiedMs: i * 1000 + 1000, durationSec: 1 }));
     const statuses: Record<string, FileRecord> = {};
     recs.forEach((r, i) => {
-      if (r.status !== 'missing') statuses[files[i]!.name] = { sizeBytes: r.sizeBytes, lastModifiedMs: 0, durationSec: 1, status: r.status };
+      if (r.status === 'missing') return;
+      const f = files[i]!;
+      statuses[f.name] = {
+        sizeBytes: r.flaw === 'size' ? f.sizeBytes + 1 : f.sizeBytes,
+        lastModifiedMs: r.flaw === 'modified' ? f.lastModifiedMs + 1 : f.lastModifiedMs,
+        durationSec: 1,
+        status: r.status,
+        errorMessage: r.flaw === 'note' ? 'chunk 1 has no words' : null,
+      };
     });
     return { files, statuses };
   });
@@ -35,7 +45,13 @@ describe('planCleanup properties', () => {
         const cap = capacityFor(files, d);
         const plan = planCleanup(files, statuses, SETTINGS, cap);
         if (plan.kind !== 'delete') return;
-        for (const r of plan.recordings) expect(statuses[r.origName!]?.status).toBe('transcribed');
+        for (const r of plan.recordings) {
+          const rec = statuses[r.origName!];
+          const file = files.find((f) => f.name === r.origName)!;
+          expect(rec?.status).toBe('transcribed');
+          expect(rec?.errorMessage ?? null).toBeNull();
+          expect([rec?.sizeBytes, rec?.lastModifiedMs]).toEqual([file.sizeBytes, file.lastModifiedMs]);
+        }
       }),
     );
   });
@@ -44,7 +60,7 @@ describe('planCleanup properties', () => {
     fc.assert(
       fc.property(folder, deficit, ({ files }, d) => {
         const cap = capacityFor(files, d);
-        const all = Object.fromEntries(files.map((f) => [f.name, { sizeBytes: f.sizeBytes, lastModifiedMs: 0, durationSec: 1, status: 'transcribed' as const }]));
+        const all = Object.fromEntries(files.map((f) => [f.name, { sizeBytes: f.sizeBytes, lastModifiedMs: f.lastModifiedMs, durationSec: 1, status: 'transcribed' as const }]));
         const plan = planCleanup(files, all, SETTINGS, cap);
         const free = cap - files.reduce((n, f) => n + f.sizeBytes, 0);
         const target = SETTINGS.minFreeHours * SETTINGS.estimatedBytesPerHour;

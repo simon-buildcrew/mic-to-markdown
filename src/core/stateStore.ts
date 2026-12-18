@@ -170,6 +170,8 @@ async function readStateFile(dir: DirHandle): Promise<State | null> {
     if (isNotFound(e)) return null;
     throw e;
   }
+  // An empty file holds no state to protect: a first write that failed after creating the file leaves one.
+  if (text.trim() === '') return null;
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -255,20 +257,34 @@ function sourceFiles(markdown: string): { sources: string[]; model: string | nul
   return { sources, model };
 }
 
+/** What reconciliation needs to know of a recording file on the mic to create its record. */
+export interface MicFileInfo {
+  sizeBytes: number;
+  lastModifiedMs: number;
+  durationSec: number;
+}
+
 /**
- * Marks every recording that a transcript in the workspace lists as transcribed. Transcripts written on
- * another device reach this one through the workspace's Git repository, so this is how their status arrives
- * when that device could not write the mic's state file. Only `*_transkript.md` files are read.
+ * Marks every recording that a transcript in the workspace lists as transcribed. This is how a status arrives
+ * that the state file lacks:
+ * - a transcript written on another device, which reached this one through the workspace's Git repository,
+ *   when that device could not write the mic's state file;
+ * - a transcript written just before a crash, when the state write after it never happened.
+ *
+ * A listed file without a record gets one when `micFiles` names it. A transcript with coverage notes marks its
+ * files with a note too, so the cleanup asks before deleting them. Only `*_transkript.md` files are read.
  */
-export async function reconcileFromTranscripts(workspace: DirHandle, state: State): Promise<State> {
+export async function reconcileFromTranscripts(workspace: DirHandle, state: State, micFiles: Record<string, MicFileInfo> = {}): Promise<State> {
   const files = { ...state.files };
   for await (const name of workspace.keys()) {
     if (!name.endsWith('_transkript.md')) continue;
     const text = await (await (await workspace.getFileHandle(name)).getFile()).text();
     const { sources, model } = sourceFiles(text);
+    const errorMessage = /^> Note \[/m.test(text) ? `${name} has coverage notes; parts of the recording may be missing from it.` : null;
     for (const src of sources) {
       const rec = files[src];
-      if (rec && rec.status !== 'transcribed') files[src] = { ...rec, status: 'transcribed', outputFile: name, model };
+      if (rec && rec.status !== 'transcribed') files[src] = { ...rec, status: 'transcribed', outputFile: name, model, errorMessage };
+      else if (!rec && micFiles[src]) files[src] = { ...micFiles[src], status: 'transcribed', outputFile: name, model, errorMessage };
     }
   }
   return { ...state, files };

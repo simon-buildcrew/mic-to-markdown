@@ -34,7 +34,12 @@ export interface PipelineDeps {
   now(): Date;
 }
 
-/** A chunk whose last word ends this long before the chunk does gets a note: the transcription may have stopped early. */
+/**
+ * A chunk whose last word ends more than this long before the chunk does gets a coverage note: the
+ * transcription may have stopped early. A chunk with no words counts its whole length, so a short silent last
+ * chunk gets none. The note is a hint for a person, not a failure; it does make the cleanup ask before deleting
+ * the files that chunk covers.
+ */
 const COVERAGE_GAP_SEC = 60;
 
 export async function transcribeSession(
@@ -59,6 +64,8 @@ export async function transcribeSession(
 
   const transcribed: ChunkWords[] = [];
   const warnings: { atSec: number; text: string }[] = [];
+  /** The coverage note for each file a noted chunk covers. */
+  const notes = new Map<string, string>();
   for (const [i, chunk] of chunks.entries()) {
     signal?.throwIfAborted();
     const mp3 = await deps.encode(chunkBlob(blobs, chunk), signal);
@@ -67,13 +74,13 @@ export async function transcribeSession(
     transcribed.push({ chunk, words });
 
     const lastEnd = Math.max(0, ...words.map((w) => w.endSec));
-    if (words.length === 0) {
-      warnings.push({ atSec: toWall(chunk, 0), text: `chunk ${i + 1} has no words; the transcription may have failed for it.` });
-    } else if (chunk.durationSec - lastEnd > COVERAGE_GAP_SEC) {
-      warnings.push({
-        atSec: toWall(chunk, lastEnd),
-        text: `chunk ${i + 1} has no words in its last ${Math.round(chunk.durationSec - lastEnd)} s; the transcription may have stopped early.`,
-      });
+    if (chunk.durationSec - lastEnd > COVERAGE_GAP_SEC) {
+      const text =
+        words.length === 0
+          ? `chunk ${i + 1} has no words; the transcription may have failed for it.`
+          : `chunk ${i + 1} has no words in its last ${Math.round(chunk.durationSec - lastEnd)} s; the transcription may have stopped early.`;
+      warnings.push({ atSec: toWall(chunk, lastEnd), text });
+      for (const r of chunk.ranges) notes.set(r.name, notes.has(r.name) ? `${notes.get(r.name)} ${text}` : text);
     }
   }
   signal?.throwIfAborted();
@@ -98,18 +105,20 @@ export async function transcribeSession(
   for (const f of s.files) {
     const prev = state.files[f.name];
     state.files[f.name] = {
-      ...(prev ?? {
-        sizeBytes: f.blob.size,
-        lastModifiedMs: f.blob instanceof File ? f.blob.lastModified : 0,
-        durationSec: f.header.durationSec,
-      }),
+      ...prev,
+      // Size and modified time of the file that was transcribed: the cleanup trusts the status only while the
+      // file on the mic still has them.
+      sizeBytes: f.blob.size,
+      lastModifiedMs: f.blob instanceof File ? f.blob.lastModified : (prev?.lastModifiedMs ?? 0),
+      durationSec: f.header.durationSec,
       status: 'transcribed',
       sessionId: s.id,
       transcribedAt: now,
       outputFile: fileName,
       model: opts.model,
       postProcessed: false,
-      errorMessage: null,
+      // On a transcribed file, the coverage note of a chunk that covers it.
+      errorMessage: notes.get(f.name) ?? null,
     };
   }
   state.sessions[s.id] = {
@@ -127,14 +136,14 @@ export async function transcribeSession(
 export function workspaceWriter(dir: DirHandle, opts: { overwrite?: boolean } = {}) {
   return async (fileName: string, text: string): Promise<void> => {
     if (!opts.overwrite) {
-      let exists = true;
+      let size = 0;
       try {
-        await dir.getFileHandle(fileName);
+        size = (await (await dir.getFileHandle(fileName)).getFile()).size;
       } catch (e) {
         if (!isNotFound(e)) throw e;
-        exists = false;
       }
-      if (exists) throw new TranscriptExistsError(fileName);
+      // An empty file holds no transcript: a write that failed after creating it leaves one behind.
+      if (size > 0) throw new TranscriptExistsError(fileName);
     }
     const w = await (await dir.getFileHandle(fileName, { create: true })).createWritable();
     await w.write(text);

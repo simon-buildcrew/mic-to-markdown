@@ -4,7 +4,7 @@ import { FakeDir } from './fixtures/fakeDir';
 import { serializeState, type StateStore } from '../src/core/stateStore';
 import type { State } from '../src/core/types';
 import { buildWav } from './fixtures/wav';
-import { parseWavHeader } from '../src/core/wavHeader';
+import { parseWavHeader, type Chunk } from '../src/core/wavHeader';
 
 const SETTINGS = { chunkDurationSec: 60, chunkOverlapSec: 8, sessionGapSec: 10, minFreeHours: 24, postProcessingEnabled: false, glossary: [] };
 const start = new Date(2026, 11, 11, 9, 0, 0).getTime();
@@ -31,7 +31,7 @@ function emptyState(): State {
   };
 }
 
-function fakes(opts: { abortAfterEncodes?: number; controller?: AbortController; exists?: boolean; silentFrom?: number } = {}) {
+function fakes(opts: { abortAfterEncodes?: number; controller?: AbortController; exists?: boolean; silentFrom?: number | ((c: Chunk) => number | undefined) } = {}) {
   const calls: string[] = [];
   let state = emptyState();
   const written = new Map<string, string>();
@@ -57,7 +57,8 @@ function fakes(opts: { abortAfterEncodes?: number; controller?: AbortController;
       const words = [];
       for (let audio = Math.ceil(chunk.startSec / 2) * 2; audio < chunk.startSec + chunk.durationSec; audio += 2) {
         const t = audio - chunk.startSec;
-        if (opts.silentFrom !== undefined && t >= opts.silentFrom) break;
+        const silentFrom = typeof opts.silentFrom === 'function' ? opts.silentFrom(chunk) : opts.silentFrom;
+        if (silentFrom !== undefined && t >= silentFrom) break;
         words.push({ speaker: 'spk_1', startSec: t, endSec: t + 0.5, text: `w${audio}` });
       }
       return words;
@@ -142,6 +143,26 @@ describe('transcribeSession coverage notes', () => {
   });
 });
 
+describe('transcribeSession coverage notes in the state', () => {
+  it('records the note on exactly the files the noted chunk covers, so the cleanup asks before deleting them', async () => {
+    // 90 s chunks over a_orig.wav (audio 0-100 s) and b_orig.wav (100-200 s): 0-90 s, 82-172 s, 164-200 s.
+    // Only the first chunk, which lies inside a_orig.wav, hears nothing.
+    const f = fakes({ silentFrom: (c) => (c.startSec === 0 ? 0 : undefined) });
+    await transcribeSession(session(), { ...SETTINGS, chunkDurationSec: 90 }, f.deps, { policy: 'cautious', model: 'm' });
+    const st = f.getState();
+    expect(st.files['a_orig.wav']).toMatchObject({ status: 'transcribed', errorMessage: expect.stringMatching(/chunk 1 has no words/) });
+    expect(st.files['b_orig.wav']).toMatchObject({ status: 'transcribed', errorMessage: null });
+  });
+
+  it('adds no note for a short last chunk with no words, the usual silence after a meeting', async () => {
+    // 96 s chunks: 0-96 s, 88-184 s, and a 24 s last chunk at 176-200 s.
+    const f = fakes({ silentFrom: (c) => (c.startSec === 176 ? 0 : undefined) });
+    await transcribeSession(session(), { ...SETTINGS, chunkDurationSec: 96 }, f.deps, { policy: 'cautious', model: 'm' });
+    expect([...f.written.values()][0]).not.toContain('> Note');
+    expect(f.getState().files['b_orig.wav']!.errorMessage).toBeNull();
+  });
+});
+
 describe('workspaceWriter', () => {
   it('writes a new transcript into the folder', async () => {
     const dir = new FakeDir();
@@ -154,6 +175,12 @@ describe('workspaceWriter', () => {
     await expect(workspaceWriter(dir)('x_transkript.md', 'new')).rejects.toBeInstanceOf(TranscriptExistsError);
     expect(dir.files.get('x_transkript.md')).toBe('old');
     await workspaceWriter(dir, { overwrite: true })('x_transkript.md', 'new');
+    expect(dir.files.get('x_transkript.md')).toBe('new');
+  });
+
+  it('replaces an empty transcript file, which a failed earlier write leaves behind', async () => {
+    const dir = new FakeDir({ 'x_transkript.md': '' });
+    await workspaceWriter(dir)('x_transkript.md', 'new');
     expect(dir.files.get('x_transkript.md')).toBe('new');
   });
 });

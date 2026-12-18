@@ -12,11 +12,13 @@ const wav = (i: number, kind: 'orig' | 'processed' = 'orig', sizeBytes = FILE_BY
   name: `audio_261211_${pad(Math.floor(i / 2))}${i % 2 ? '30' : '00'}00_32bit_${kind}.wav`,
   sizeBytes,
   startedAtMs: i * 1_800_000,
+  lastModifiedMs: i * 1_800_000 + 1_800_000,
   durationSec: 1800,
 });
-const record = (status: FileRecord['status']): FileRecord => ({ sizeBytes: FILE_BYTES, lastModifiedMs: 0, durationSec: 1800, status });
+/** The state's record of file `f`, matching it in size and modified time. */
+const record = (status: FileRecord['status'], f: WavEntry = wav(0)): FileRecord => ({ sizeBytes: f.sizeBytes, lastModifiedMs: f.lastModifiedMs, durationSec: 1800, status });
 const statuses = (files: WavEntry[], status: FileRecord['status'] = 'transcribed') =>
-  Object.fromEntries(files.filter((f) => f.name.includes('_orig')).map((f) => [f.name, record(status)]));
+  Object.fromEntries(files.filter((f) => f.name.includes('_orig')).map((f) => [f.name, record(status, f)]));
 
 describe('planCleanup', () => {
   it('plans nothing while free space already meets the reserve', () => {
@@ -39,7 +41,7 @@ describe('planCleanup', () => {
   it('asks for confirmation and names exactly the untranscribed files in the queue', () => {
     const files = Array.from({ length: 44 }, (_, i) => wav(i));
     const st = statuses(files);
-    st[wav(1).name] = record('pending');
+    st[wav(1).name] = record('pending', wav(1));
     delete st[wav(2).name];
     const plan = planCleanup(files, st, SETTINGS, CAPACITY);
     expect(plan.kind).toBe('needsConfirmation');
@@ -48,6 +50,36 @@ describe('planCleanup', () => {
       [wav(1).name, 'pending'],
       [wav(2).name, 'missing'],
     ]);
+  });
+
+  it('asks before deleting a transcribed recording whose transcript notes a possible gap', () => {
+    const files = Array.from({ length: 44 }, (_, i) => wav(i));
+    const st = statuses(files);
+    st[wav(0).name] = { ...st[wav(0).name]!, errorMessage: 'chunk 2 has no words; the transcription may have failed for it.' };
+    const plan = planCleanup(files, st, SETTINGS, CAPACITY);
+    expect(plan.kind).toBe('needsConfirmation');
+    if (plan.kind !== 'needsConfirmation') return;
+    expect(plan.blocking.map((r) => [r.origName, r.status])).toEqual([[wav(0).name, 'incomplete']]);
+  });
+
+  it('treats a state record whose size or modified time differs from the file as no record, so a reused name is not trusted', () => {
+    const files = Array.from({ length: 44 }, (_, i) => wav(i));
+    const st = statuses(files);
+    st[wav(0).name] = { ...st[wav(0).name]!, lastModifiedMs: 1 };
+    st[wav(1).name] = { ...st[wav(1).name]!, sizeBytes: FILE_BYTES - 4 };
+    const plan = planCleanup(files, st, SETTINGS, CAPACITY);
+    expect(plan.kind).toBe('needsConfirmation');
+    if (plan.kind !== 'needsConfirmation') return;
+    expect(plan.blocking.map((r) => [r.origName, r.status])).toEqual([
+      [wav(0).name, 'missing'],
+      [wav(1).name, 'missing'],
+    ]);
+  });
+
+  it('uses the spec default of 691 200 000 bytes per hour when the settings name none', () => {
+    const files = Array.from({ length: 44 }, (_, i) => wav(i));
+    const withDefault = planCleanup(files, statuses(files), { minFreeHours: 24 }, CAPACITY);
+    expect(withDefault.targetFreeBytes).toBe(24 * 691_200_000);
   });
 
   it('deletes a _processed file together with its _orig file and counts both sizes', () => {

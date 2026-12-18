@@ -136,4 +136,45 @@ describe('reconcileFromTranscripts', () => {
     expect(out.files['b_orig.wav']!.status).toBe('transcribed');
     expect(out.files['c_orig.wav']!.status).toBe('pending');
   });
+
+  it('creates records for listed files the state has none of, for a crash before the first state write', async () => {
+    const state = clone(EXAMPLE);
+    state.files = {};
+    const workspace = new FakeDir({
+      '2026-12-12_10-00_transkript.md': '---\nmodel: gemini-transcribe-1\nsource_files:\n  - a_orig.wav\n  - gone_orig.wav\n---\n\n# Transcript\n',
+    });
+    const onMic = { 'a_orig.wav': { sizeBytes: 7, lastModifiedMs: 8, durationSec: 9 } };
+    const out = await reconcileFromTranscripts(workspace, state, onMic);
+    expect(out.files['a_orig.wav']).toEqual({
+      sizeBytes: 7,
+      lastModifiedMs: 8,
+      durationSec: 9,
+      status: 'transcribed',
+      outputFile: '2026-12-12_10-00_transkript.md',
+      model: 'gemini-transcribe-1',
+      errorMessage: null,
+    });
+    // A file the transcript names but the mic no longer has gets no record.
+    expect(out.files['gone_orig.wav']).toBeUndefined();
+  });
+
+  it('carries a transcript\'s coverage notes into the records it marks, so the cleanup asks first', async () => {
+    const state = clone(EXAMPLE);
+    state.files = { 'a_orig.wav': { sizeBytes: 1, lastModifiedMs: 0, durationSec: 1800, status: 'pending' } };
+    const workspace = new FakeDir({
+      '2026-12-12_10-00_transkript.md': '---\nmodel: m\nsource_files:\n  - a_orig.wav\n---\n\n# Transcript\n\n> Note [00:14:00]: chunk 2 has no words; the transcription may have failed for it.\n',
+    });
+    const out = await reconcileFromTranscripts(workspace, state);
+    expect(out.files['a_orig.wav']).toMatchObject({ status: 'transcribed', errorMessage: expect.stringMatching(/coverage note/) });
+  });
+});
+
+describe('an empty state file', () => {
+  it('reads as no state and is replaced on the next write, since a failed first write leaves one behind', async () => {
+    const dir = new FakeDir({ [STATE_FILE]: '' });
+    const store = micFolderStore(dir);
+    expect(await store.read()).toBeNull();
+    await store.write(EXAMPLE);
+    expect(await store.read()).toEqual(EXAMPLE);
+  });
 });

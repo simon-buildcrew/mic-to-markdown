@@ -3,12 +3,14 @@
 // The browser cannot read the volume's free space, so free space is estimated as the configured capacity minus
 // the size of all WAV files. The reserve is `minFreeHours` of recording at `estimatedBytesPerHour`.
 
-import type { FileRecord, State } from './types';
+import { isNotFound } from './fs';
+import { DEFAULT_BYTES_PER_HOUR, type FileRecord, type State } from './types';
 
 export interface WavEntry {
   name: string;
   sizeBytes: number;
   startedAtMs: number;
+  lastModifiedMs: number;
   durationSec: number;
 }
 
@@ -23,8 +25,12 @@ export interface Recording {
   sizeBytes: number;
   startedAtMs: number;
   durationSec: number;
-  /** `missing`: no state entry, or a `_processed` file whose `_orig` file is gone. */
-  status: FileRecord['status'] | 'missing';
+  /**
+   * - `missing`: no state record that fits this file: none at all, one whose size or modified time differs (a
+   *   new recording under a reused name), or a `_processed` file whose `_orig` file is gone;
+   * - `incomplete`: transcribed, but the transcript notes a chunk that may have lost words.
+   */
+  status: FileRecord['status'] | 'missing' | 'incomplete';
 }
 
 interface PlanBase {
@@ -38,13 +44,19 @@ export type CleanupPlan =
       kind: 'delete' | 'needsConfirmation';
       /** Oldest first. */
       recordings: Recording[];
-      /** The queued recordings that are not transcribed; empty for `delete`. */
+      /** The queued recordings that are not safely transcribed; empty for `delete`. */
       blocking: Recording[];
       /** False when deleting every recording still leaves less than the reserve. */
       reachesTarget: boolean;
     });
 
 const recordingKey = (name: string) => name.replace(/_(orig|processed)/i, '');
+
+function statusOf(file: WavEntry, rec: FileRecord | undefined): Recording['status'] {
+  if (!rec || rec.sizeBytes !== file.sizeBytes || rec.lastModifiedMs !== file.lastModifiedMs) return 'missing';
+  if (rec.status === 'transcribed' && rec.errorMessage) return 'incomplete';
+  return rec.status;
+}
 
 function toRecordings(wavFiles: WavEntry[], statuses: Record<string, FileRecord>): Recording[] {
   const byKey = new Map<string, { orig?: WavEntry; processed?: WavEntry }>();
@@ -65,7 +77,7 @@ function toRecordings(wavFiles: WavEntry[], statuses: Record<string, FileRecord>
         sizeBytes: files.reduce((n, f) => n + f.sizeBytes, 0),
         startedAtMs: main.startedAtMs,
         durationSec: main.durationSec,
-        status: orig ? (statuses[orig.name]?.status ?? 'missing') : 'missing',
+        status: orig ? statusOf(orig, statuses[orig.name]) : 'missing',
       };
     })
     .sort((a, b) => a.startedAtMs - b.startedAtMs);
@@ -74,12 +86,12 @@ function toRecordings(wavFiles: WavEntry[], statuses: Record<string, FileRecord>
 export function planCleanup(
   wavFiles: WavEntry[],
   statuses: Record<string, FileRecord>,
-  settings: { minFreeHours: number; estimatedBytesPerHour: number },
+  settings: { minFreeHours: number; estimatedBytesPerHour?: number },
   capacityBytes: number,
 ): CleanupPlan {
   const usedBytes = wavFiles.reduce((n, f) => n + f.sizeBytes, 0);
   const freeBytes = capacityBytes - usedBytes;
-  const targetFreeBytes = settings.minFreeHours * settings.estimatedBytesPerHour;
+  const targetFreeBytes = settings.minFreeHours * (settings.estimatedBytesPerHour ?? DEFAULT_BYTES_PER_HOUR);
   if (freeBytes >= targetFreeBytes) return { kind: 'nothing', freeBytes, targetFreeBytes };
 
   const queue: Recording[] = [];
@@ -112,7 +124,7 @@ export async function executeCleanup(
 ): Promise<void> {
   if (plan.kind === 'nothing') return;
   if (plan.kind === 'needsConfirmation' && !opts.confirmed) {
-    throw new Error('this cleanup deletes untranscribed recordings; it needs confirm before it runs');
+    throw new Error('this cleanup deletes untranscribed recordings and needs confirmation before it runs');
   }
 
   const deleted: string[] = [];
@@ -120,7 +132,7 @@ export async function executeCleanup(
     try {
       await dir.removeEntry(name);
     } catch (e) {
-      if (!(e instanceof DOMException && e.name === 'NotFoundError')) throw e;
+      if (!isNotFound(e)) throw e;
     }
     deleted.push(name);
   }

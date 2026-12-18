@@ -24,6 +24,7 @@ export interface FileRecord {
   outputFile?: string | null;
   model?: string | null;
   postProcessed?: boolean;
+  /** For `error`, what failed. For `transcribed`, a coverage note: the transcript may lack part of this file. */
   errorMessage?: string | null;
 }
 
@@ -45,4 +46,5 @@ export interface State {
   sessions: Record<string, SessionRecord>;
 }
 
+/** The spec's default for `estimatedBytesPerHour`: 32-bit float mono at 48 kHz, 4 × 48 000 × 3600 bytes. */
 export const DEFAULT_BYTES_PER_HOUR = 691_200_000;
