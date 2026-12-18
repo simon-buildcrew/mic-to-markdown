@@ -3,7 +3,7 @@ kind: plan
 date: 2026-12-18
 code_repo: simon-buildcrew/mic-to-markdown
 code_sha: see the commit that last changed this file
-status: draft
+status: planned and reviewed; implementation next
 ---
 
 # Retrying Gemini's "high demand" answers for longer
@@ -13,85 +13,110 @@ status: draft
 `gemini-transcribe-1` often answers HTTP 503 with `{"error":{"message":"gemini-transcribe-1 is currently
 experiencing high demand, spikes in demand are usually temporary. Please try again later.","code":
 "service_unavailable"}}`. The client (`transcribeChunk` in `src/core/geminiClient.ts`) makes at most
-`MAX_ATTEMPTS` = 4 attempts, waiting 2, 4 and 8 s plus up to 1 s of jitter between them: about 17 s of waiting
-in all. When all four fail on a chunk's first request, `transcribeSession` throws, and the session gets no
-transcript.
+`MAX_ATTEMPTS` = 4 attempts, waiting 2, 4 and 8 s plus up to 1 s of jitter each: 14 to 17 s of waiting in all.
+When all four fail on a chunk's first request, `transcribeSession` throws, and the session gets no transcript.
 
-What the records show (`docs/probes/2026-12-18*/**/chunk-N.json`, field `responses`):
+What the records show (`docs/probes/2026-12-18*/**/chunk-N.json`, field `responses`, 113 records):
 
-- Across the 112 committed chunk records, 199 attempts were made and 89 were answered 503: 45%.
-- Attempts per record until an answer: 59 records needed one, 29 two, 14 three, 8 four; 2 got four 503s and no
-  answer.
-- In the AMI sweep's first pass, 14 of 96 chunk requests failed all four attempts (15%). If attempts failed
-  independently at 45%, four in a row would happen 4% of the time, so failures come in spells.
-- The failures are not tied to the audio. IS1000b's first 14 minutes failed all attempts on three passes of
-  the 8 s run, while the same audio, encoded to an MP3 of the same 6,721,101 bytes, was answered in the 30, 60, 90 and 120 s runs
-  between 06:27 and 06:33 UTC, and again at 12:05 UTC after one 503.
-- The 503 carries no `Retry-After` header the browser can read, and its body has no retry delay. The 12:05 UTC
-  probe (`docs/probes/2026-12-18-retry/IS1000b-chunk0/`) recorded every header: `content-encoding`, `content-length`, `content-type`, `date`, `server`, `vary`.
-- 429 was never seen. The free tier allows 30 requests per minute and 300 per day for this model. Whether a
-  503 counts against the 300 is not documented.
+- 201 attempts were made and 90 were answered 503: 45%. Every other answer was a 200; no 429 was seen.
+- Attempts until an answer: 59 records needed one, 30 two, 14 three, 8 four; 2 got four 503s and no answer.
+- In the AMI sweep's first pass, 14 of 96 chunk requests failed all four attempts (15%). The reruns replaced
+  those records, so this count comes from the sweep's log, not the records. If attempts failed independently at
+  45%, four in a row would happen 4% of the time, so failures come in spells.
+- The failures follow the time, not the audio. IS1000b's first 14 minutes (the chunk at 0 s, identical in
+  every run) got four 503s on each of three passes of the 8 s run, were answered in the 30, 60, 90 and 120 s
+  runs, and again at 12:05 UTC after one 503 (`docs/probes/2026-12-18-retry/IS1000b-chunk0/`).
+- A 503 took 6 to 8 s to arrive: the two records with four 503s took 39 and 49 s, of which 14 to 17 s was
+  waiting.
+- Neither the 503 nor the 200 carries a `Retry-After` header the browser can read, and the 503 body has no
+  retry delay. The 12:05 UTC probe recorded every readable header: `content-encoding`, `content-length`,
+  `content-type`, `date`, `server`, `vary`.
+- The free tier allows 30 requests and 100,000 input tokens per minute and 300 requests per day for this model;
+  a 14-minute chunk is about 21,000 input tokens. Whether a 503 counts against these limits is not documented.
+
+## Decisions (Simon, 2026-12-18)
+
+- A chunk's request is retried with a slow exponential backoff: about 20 attempts spread over about
+  20 minutes. Transcription may take longer for it.
+- If all of them fail, the transcript is still written, and the stretch that is missing is marked with a note
+  that says how many seconds are missing.
 
 ## Design
 
-### 1. The client retries for a time, not a count
+### 1. The client: 20 attempts over about 20 minutes
 
-- `transcribeChunk` keeps retrying 429, 5xx and network errors until `RETRY_WINDOW_MS` (180 s) has passed since
-  its first attempt, instead of stopping after 4 attempts.
-- The wait doubles from 2 s and is capped at `MAX_BACKOFF_MS` (30 s), plus up to 1 s of jitter: 2, 4, 8, 16,
-  30, 30, ... s. A wait that would end after the window ends is not started; the last error is thrown.
-- That is up to 10 attempts, fewer in practice: a 503 took about 10 s to arrive in the sweep (four attempts
-  took 50 to 65 s with 14 s of waiting). At 45% per attempt and 8 attempts, independent failures would leave
-  0.2% unanswered; the spells make it more, by an amount these records cannot tell.
-- `transcribeChunk` takes `now?: () => number` beside its existing `sleep`, so the tests run the window on a
-  fake clock.
+- `transcribeChunk` takes `maxAttempts` (default `MAX_ATTEMPTS` = 20) and retries 429, 5xx, network errors and
+  an unreadable 200 body, as today, up to that many attempts. A count needs no clock: a 503 arrives in 6 to 8 s,
+  so the waits decide the elapsed time.
+- The wait starts at `BACKOFF_BASE_MS` = 5 s, doubles, and is capped at `MAX_BACKOFF_MS` = 75 s, plus up to 1 s
+  of jitter: 5, 10, 20, 40, 75, 75, ... s. The 19 waits before the 20th attempt add up to 1,200 s; with 20
+  answers of about 7 s, the last attempt starts after about 22 minutes.
+- Starting at 5 s keeps the first minute to about four attempts of 21,000 tokens, under the 100,000 tokens per
+  minute even if failed requests count.
+- A 429 whose body names a delay (`error.details[]` with `@type` ending in `RetryInfo` and `retryDelay` like
+  `"37s"`, or a message containing "retry in 37s") waits at least that long. A delay over
+  `MAX_SERVER_DELAY_MS` (10 minutes) is thrown at once: it is a daily quota, which no wait in the session fixes.
+  The shape follows Gemini's documented error details and `_extract_retry_delay` in bc-eval-library's
+  `gemini_voter.py`; no 429 from this endpoint has been seen, so the test fixes the shape.
 - Other errors are not retried, as today; a refusal (400 `safety`) still fails at once.
+- At 45% per attempt and 20 attempts, independent failures would leave 1 chunk request in 8 million
+  unanswered. Spells make it more; a spell would have to last over 20 minutes.
 
-### 2. The pipeline tries a failed chunk again at the end
+### 2. Which requests wait that long
 
-- In `transcribeSession`, a chunk whose first request fails with a retryable error (429, 5xx or a network
-  error, after the client's window) does not end the session at once. It is set aside, the next chunks are
-  transcribed, and then each chunk set aside is tried once more, with a fresh window.
-- Chunks are independent until assembly, so the order they are sent in does not change the transcript.
-  Assembly still gets them in their planned order.
-- `isRetryable(e)` in `geminiClient.ts` names the errors the client retried, so the pipeline and the client
-  agree on them.
-- A further request inside `recoverChunk` keeps its current handling: it gets a note, and costs only its own
-  stretch.
+- Only a chunk's first request gets the 20 attempts. The further requests `recoverChunk` sends (halves of a
+  refused piece, stretches sent again) get `EXTRA_MAX_ATTEMPTS` = 4, as today: there can be 16 of them per
+  chunk, and 16 long windows would hold one chunk for hours and spend half a day's requests. A further request
+  that fails gets a note, as it does now.
+- `PipelineDeps.transcribe(mp3, chunk, signal, { maxAttempts })` passes the count through; the app's wiring
+  hands it to `transcribeChunk`.
 
-### 3. When a chunk still fails
+### 3. When a chunk's first request still fails
 
-The session fails as today: nothing is written, the state stays as it was, and the next run starts the session
-again. The other choice, writing the transcript with a note for the missing chunk, would mark the files
-`transcribed`, and the app would not try that chunk again by itself.
+- `recoverChunk` treats it like a failed further request: no words, and a "failed" hole over the whole chunk.
+  The session goes on and the transcript is written.
+- The note covers only what no neighbour heard. Its neighbours keep their overlap words (`cutBetween` cuts
+  nothing next to a chunk without words), so `transcribeSession` cuts every note of a chunk without words to
+  the stretch between the previous chunk's end and the next chunk's start, where those have words. A
+  14-minute chunk with 60 s overlaps gets a note of 12 minutes: "Gemini did not answer for the next 720 s
+  (HTTP 503); that part is missing."
+- The same cut applies to a chunk refused throughout.
+- The files the note falls in keep it in `errorMessage`, so the cleanup asks before deleting them. Running the
+  session again needs the existing transcript overwritten (`TranscriptExistsError`, as today).
+- An error that is not retryable on the first request (a 400 that is not a refusal, an answer that cannot be
+  parsed) still fails the session: it would fail again on every request.
 
 ## Bounds
 
-- Time: a session with one chunk that never answers waits up to 2 x 180 s longer than today before it fails.
-- Requests: up to about 20 attempts for that chunk, under 30 per minute. If 503s count against the daily 300,
-  a spell could use about 7% of a day's requests per failing chunk.
+- Time: one chunk in a spell waits up to about 22 minutes. A session wholly inside a spell waits that long per
+  chunk: a 2-hour recording has 9 chunks.
+- Requests: up to 20 per chunk's first request, plus up to 16 further requests of up to 4 attempts each. If
+  503s count against the daily 300, one chunk in a long spell can use 20 of them.
+- The user sees no progress while a request waits; progress reporting belongs to the UI milestone.
 
 ## Tests, written first
 
-- `geminiClient.test.ts`, on a fake clock:
-  - 503 eight times and then 200: the words come back after 9 attempts, with waits 2, 4, 8, 16, 30, 30, 30,
-    30 s, jitter aside;
-  - 503 every time: the last 503 is thrown once the next wait would end after 180 s, and no attempt starts
-    after it;
-  - a 400 is thrown after one attempt, as before; cancelling during a wait stops at once, as before.
+- `geminiClient.test.ts`, with the fake `sleep` that records its waits and `Math.random` fixed at 0:
+  - 503 nineteen times and then 200: the words come back after 20 attempts, with waits 5, 10, 20, 40 and then
+    75 s fifteen times;
+  - 503 every time: the 20th 503 is thrown, and no 21st attempt is made;
+  - `maxAttempts: 4`: three waits, then the 503;
+  - a 429 with `RetryInfo.retryDelay` "37s" waits 37 s before the next attempt; one with "3600s" is thrown
+    after one attempt;
+  - the two existing tests that assert the 4-attempt rule ("at most 4 attempts in all", "waits longer before
+    each retry") are rewritten to the new schedule; a 400, cancelling during a wait and the refusal keep their
+    tests.
 - `pipeline.test.ts`:
-  - the first request of the second chunk fails with 503 once: the transcript holds every word in order, and
-    the requests show that chunk sent last;
-  - it fails every time: `transcribeSession` rejects with the 503, and no transcript or state is written;
-  - a 400 on a chunk's first request is not set aside: the session fails at once.
+  - the first request of the second chunk fails with 503: the transcript is written, every word of the other
+    chunks is in it, and one note covers the stretch between the neighbours' ends with its length in seconds;
+  - the first chunk's first request fails: the note starts at 0 s and ends where the second chunk starts;
+  - a chunk's first request is sent with `maxAttempts` 20 and a further request with 4;
+  - a 400 without code `safety` on a first request still rejects the session;
+  - cancelling while a first request fails rejects with the abort, and nothing is written.
 
 ## Docs
 
 - `docs/plans/2026-12-18-0214-milestone-2-core-modules.md`, client section: the retry rule.
-- `docs/plans/2026-12-18-1010-recover-lost-speech.md`, "Not in this plan": point here.
+- `docs/plans/2026-12-18-1010-recover-lost-speech.md`: "Not in this plan" points here; step 4 covers a first
+  request too.
 - `docs/probes/2026-12-18-probes.md`: the attempt counts above, and the header probe.
-
-## Open for Simon
-
-- When a chunk still fails after the second window: fail the session as today, so the next run tries it
-  again, or write the transcript with a note for the missing chunk.
