@@ -17,3 +17,10 @@ npx pnpm@12.26.0 install
 npx pnpm@12.26.0 test
 npx pnpm@12.26.0 dev
 ```
+
+The encoder's tests run ffmpeg.wasm in a headless Chromium, outside CI:
+
+```sh
+npx pnpm@12.26.0 exec playwright install chromium-headless-shell
+npx pnpm@12.26.0 test:browser
+```

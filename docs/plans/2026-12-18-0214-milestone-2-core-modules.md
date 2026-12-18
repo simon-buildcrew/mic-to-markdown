@@ -3,7 +3,7 @@ kind: plan
 date: 2026-12-18
 code_repo: simon-buildcrew/mic-to-markdown
 code_sha: see the commit that last changed this file
-status: reviewed, being implemented
+status: modules built; probes and implementation review pending
 ---
 
 # Milestone 2: the core modules, test-first
@@ -163,20 +163,22 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 - `transcribeChunk(mp3: Uint8Array, opts, fetchFn, signal)`: one `POST /v1beta/interactions` with the audio
   inline as base64, `mode: {type: "verbatim", diarization_mode: "speaker", timestamp_granularities: ["word"]}`
   and the key in `x-goog-api-key`.
-  - Retries 429 and 5xx with exponential backoff, at most 4 attempts; any other error fails the chunk.
-  - When the last word ends more than 60 s before the chunk's end, the chunk gets a coverage warning, which the
-    transcript shows at that point. It does not fail the chunk: a meeting can end in silence. Over-long
-    requests fail quietly (claims check, point 2), so the warning is a hint for a person, not a check.
-- `parseTranscription(response)`: turns the response into words `{ speaker, startSec, endSec, text }` and
-  utterances built from them.
+  - Retries 429, 5xx and network errors with doubling backoff, at most 4 attempts; any other error fails the
+    chunk. Cancelling stops before the next attempt.
+  - The documented example has no inline audio part; `{type: "audio", mime_type: "audio/mp3", data}` follows the
+    inline PDF example of the file-input page. Probe 1 confirms it.
+- `parseTranscription(response)`: turns the response into words `{ speaker, startSec, endSec, text }`.
+  - The documented example puts each word in `steps[].content[].annotations[]` as a `word_info` entry with
+    `speaker` such as `spk:0` and offsets such as `"0.100s"`. A status other than `completed`, or a word
+    without valid offsets, fails the chunk.
   - Built against the documented example first. The real shape comes from the probe below; its response is
     committed as a fixture, made from openly licensed or synthetic audio only.
 - `assembleTranscript(chunks)`: maps each chunk's word timestamps to session time and removes the doubled
   overlap at word level: words from chunk `k` are kept if they start before the middle of the overlap with
-  chunk `k+1`, words from chunk `k+1` if they start at or after it. Utterances are rebuilt from the kept words,
-  so an utterance that runs across the boundary keeps all its words.
-- `linkSpeakers(chunks, policy)` in `src/core/speakers.ts` gives speakers one label for the whole session
-  (Simon, 2026-12-18). Gemini numbers speakers anew in every request, so `spk_1` in one chunk and `spk_1` in the
+  chunk `k+1`, words from chunk `k+1` if they start at or after it. `renderMarkdown` builds the turns from the
+  kept words, so a turn that runs across the boundary keeps all its words.
+- `linkSpeakers(chunks, policy)` in `src/core/transcript.ts` gives speakers one label for the whole session
+  (Simon, 2026-12-18). Gemini numbers speakers anew in every request, so `spk:0` in one chunk and `spk:0` in the
   next need not be the same person.
   - Both chunks transcribe the overlap. Words that the two chunks place at the same time vote: chunk `k+1`'s
     speaker gets chunk `k`'s label when most of its overlap words fall on that label.
@@ -193,12 +195,12 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
   - Measured before it ships, on AMI EN2002a, whose reference says who speaks when: how often one person is
     split across labels, and how often two people share one, for both policies at an overlap of 8 s and of
     30 s (the schema's maximum).
-- `postProcess(chunkTranscripts, glossary, model, fetchFn, signal)`: off by default. It receives the chunk
-  transcripts with their overlaps still in and marked, because the spec has it align speakers through the
-  overlap. One text-only `generateContent` call with the spec's three instructions. Its result is rejected,
-  and the raw transcript kept, when its word count differs from the input's by more than 5 %: the spec forbids
-  rewording, and this catches a summary.
-  - Default model `gemini-4-hydrogen`, because the spec's `gemini-2.5-flash` was deprecated on 2026-12-01.
+- `postProcess` is not built. The spec has it align speakers through the overlap and apply the glossary;
+  `linkSpeakers` now does the first without a model, and probe 3 shows whether `custom_vocabulary` can do the
+  second inside the transcription request. What is left for it is a decision for Simon (see "Open for Simon").
+  If it is built: off by default, model `gemini-4-hydrogen` (the spec's `gemini-2.5-flash` was deprecated on
+  2026-12-01), and its result rejected when its word count differs from the input's by more than 5 %, since the
+  spec forbids rewording.
 - `renderMarkdown(session, words, meta)`: front matter and lines as in spec section 9, with session-wide
   speaker labels and the list of speaker links. File name: the session id plus `_transkript.md`, so two
   sessions starting in the same minute get two files.
@@ -211,32 +213,43 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 
 - `ffmpegArgs(input, output)` returns the spec's command with the given paths:
   `-i <input> -af highpass=f=80,dynaudnorm=f=150:g=15:p=0.9:m=10 -ac 1 -ar 16000 -c:a libmp3lame -b:a 64k <output>`.
-- `encodeChunk(blob, signal)`: loads the single-threaded core once per worker, gives it the chunk, runs the
-  command, returns the MP3 bytes and removes its files from ffmpeg's in-memory file system.
-  - First choice: mount the chunk `Blob` with ffmpeg.wasm's `WORKERFS` (`mount(WORKERFS, {blobs: [...]},
-    "/in")`), so the 160 MB WAV is read lazily and never copied into the 2 GiB heap. This matters on Android,
-    where the spec warns of out-of-memory crashes. The mount is read-only, so the MP3 is written outside it.
-  - If the browser test shows WORKERFS does not work with the core, fall back to `writeFile`.
+- `ChunkEncoder.encode(blob, signal)`: loads the single-threaded core once per encoder, gives it the chunk,
+  runs the command, returns the MP3 bytes and removes its files from ffmpeg's in-memory file system.
+  - The chunk `Blob` is mounted with ffmpeg.wasm's `WORKERFS` (`mount(WORKERFS, {blobs: [...]}, "/in")`), so
+    the 160 MB WAV is read lazily and never copied into the 2 GiB heap. This matters on Android, where the spec
+    warns of out-of-memory crashes. The mount is read-only, so the MP3 is written outside it. The browser test
+    shows WORKERFS works with the core.
+  - Cancelling terminates the ffmpeg worker: ffmpeg.wasm's own `signal` option only rejects the promise while
+    the worker keeps encoding. The next encode loads a fresh core.
+  - In headless Chromium on an M-series Mac, 60 s of audio encodes in about 150 ms.
 - Tests:
   - Node: `ffmpegArgs` contains the spec's filter and codec tokens in the spec's order.
   - Browser: a 60 s synthetic float WAV with a 20 s stretch peaking at +6 dBFS and a 20 s stretch at −40 dBFS.
     The MP3 is decoded back to 32-bit float. It must be mono 16 kHz, about 60 s long, the loud stretch must peak
     at or below 1.0 with no run of flat-topped samples, and the quiet stretch's RMS must rise by at least 15 dB.
-    `dynaudnorm`'s `m=10` caps the gain at 20 dB.
+    `dynaudnorm`'s `m=10` caps the gain at 20 dB. The stream's format is read from ffmpeg's log, not assumed.
+  - Browser: a second encode on the same encoder works; a cancelled 10-minute encode rejects in under half the
+    time a full one takes.
 
 ### 7. `src/core/pipeline.ts`
 
-- `transcribeSession(session, deps, signal)` runs one session: plan chunks, then per chunk slice, encode and
-  transcribe, then assemble and optionally post-process, then write the transcript, then write the state.
+- `transcribeSession(session, settings, deps, {policy, model, signal})` runs one session: plan chunks, then
+  per chunk cut, encode and transcribe, then assemble, then write the transcript, then write the state.
+  `deps` holds the encoder, the transcriber, the transcript writer and the state store, so tests use fakes.
 - Write order: the transcript goes to the workspace folder first, the state file after it, once per session.
   A crash or cancel in between leaves a transcript the state does not know about, which
   `reconcileFromTranscripts` repairs; the reverse order could mark a recording done without a transcript.
-- No workspace folder connected: the transcript is offered as a browser download, as the spec says.
-- An existing transcript file is not overwritten unless the caller says so; the UI will ask.
+- A chunk with no words, or whose last word ends more than 60 s before the chunk does, gets a note in the
+  transcript at that point. It does not fail the chunk: a meeting can end in silence. Over-long requests fail
+  quietly (claims check, point 2), so the note is a hint for a person, not a check.
+- `workspaceWriter(dir, {overwrite})` writes into the workspace folder and refuses an existing transcript
+  unless built with `overwrite`; the UI will ask. With no workspace folder connected the UI offers the
+  transcript as a browser download, as the spec says; that writer belongs to the UI milestone.
 - Every step takes the `AbortSignal`. Cancelling stops after the running step and writes nothing for the
   unfinished session, so the state file stays as it was.
 - Tests with fakes for every dependency: the write order; cancel during encoding leaves state and workspace
-  untouched; an existing transcript is refused.
+  untouched; an existing transcript is refused and the state stays as it was; words land at wall-clock time
+  across a gap between files; both kinds of coverage note.
 
 ## Probes against the real API
 
@@ -275,6 +288,8 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 ## Open for Simon
 
 - The default speaker-linking policy, cautious or generous, once probe 4 has measured both.
+- Whether `postProcess` is still wanted now that speakers are linked without a model, and if so for what: the
+  glossary's spellings only, or nothing because `custom_vocabulary` covers them (probe 3).
 - If probe 3 shows `custom_vocabulary` works together with diarization: should the glossary go into every
   transcription request? It would change the raw transcript, which the spec keeps unmodified on purpose.
 
