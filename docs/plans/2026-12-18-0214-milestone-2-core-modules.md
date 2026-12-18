@@ -3,7 +3,7 @@ kind: plan
 date: 2026-12-18
 code_repo: simon-buildcrew/mic-to-markdown
 code_sha: see the commit that last changed this file
-status: modules built and reviewed; probes ran on 2026-12-18; two failure-handling decisions open
+status: modules built and reviewed; probes ran on 2026-12-18; failure handling built (recovery plan)
 ---
 
 # Milestone 2: the core modules, test-first
@@ -206,8 +206,9 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
     the two policies gave identical results, because two or three speakers stayed unlinked at every boundary.
   - On eight recorded two-person conversations, the generous rule made no wrong link at 8 s or 60 s, and gave
     one label per person in four (60 s) or five (8 s) of them. The rest trace to Gemini finding a third
-    speaker inside a chunk, or to a chunk Gemini refused or cut short. Still pending: an overlap sweep on six
-    more four-person AMI meetings, whose audio mirror kept answering 503.
+    speaker inside a chunk, or to a chunk Gemini refused or cut short. On five more four-person AMI
+    meetings a longer overlap gave fewer extra labels, while wrong links showed no trend; at 60 s the generous
+    rule made two wrong links in one meeting that the cautious rule did not (probe note, "overlap sweep").
   - A speaker who stays unlinked gets a new label, never one already in use.
   - Labels in the transcript are `S1`, `S2`, … for the session; the front matter lists how each label was
     linked, so a reader can see which links rest on a vote and which on elimination.
@@ -259,11 +260,11 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 - Write order: the transcript goes to the workspace folder first, the state file after it, once per session.
   A crash or cancel in between leaves a transcript the state does not know about, which
   `reconcileFromTranscripts` repairs; the reverse order could mark a recording done without a transcript.
-- A chunk whose last word ends more than 60 s before the chunk does gets a coverage note in the transcript at
-  that point; a chunk with no words counts its whole length, so a short silent last chunk gets none. It does
-  not fail the chunk: a meeting can end in silence. Over-long requests fail quietly (claims check, point 2), and
-  so did one 14-minute chunk in the dialogue probes, so the note is a hint for a person. The files the noted chunk covers keep the status `transcribed` with the note
-  in `errorMessage`, and the cleanup asks before deleting them.
+- Each chunk goes through `recoverChunk` (`docs/plans/2026-12-18-1010-recover-lost-speech.md`): a refused
+  chunk is halved until only small pieces are missing, and a stretch of more than 60 s without words is sent
+  again on its own. What stays missing gets a coverage note in the transcript at that point. It does not fail
+  the chunk: a meeting can end in silence. The files a noted stretch falls in keep the status `transcribed`
+  with the note in `errorMessage`, and the cleanup asks before deleting them.
 - `workspaceWriter(dir, {overwrite})` writes into the workspace folder and refuses an existing transcript
   unless built with `overwrite`; the UI will ask. With no workspace folder connected the UI offers the
   transcript as a browser download, as the spec says; that writer belongs to the UI milestone.
@@ -271,7 +272,7 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
   unfinished session, so the state file stays as it was.
 - Tests with fakes for every dependency: the write order; cancel during encoding leaves state and workspace
   untouched; an existing transcript is refused and the state stays as it was; words land at wall-clock time
-  across a gap between files; both kinds of coverage note.
+  across a gap between files; the recovery cases listed in the recovery plan.
 
 ## Probes against the real API
 
@@ -330,12 +331,6 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 
 ## Open for Simon
 
-- What the app does when Gemini refuses a chunk (400, code `safety`). Today the whole session fails and no
-  transcript is written. Measured option: split the refused chunk in halves, again down to a floor, and write
-  the transcript with a note where audio stayed refused; on SBC044 this got back three quarters of the chunk.
-- What the app does when a chunk comes back with a long stretch missing. Today only a missing end gets a
-  note. Measured option: send the uncovered stretch again as its own request; on SBC045 this matched 71% to 76%
-  of the missing reference words. Repeating the same chunk does not help: three repeats were identical.
 - Whether `postProcess` is still wanted now that speakers are linked without a model, and if so for what: the
   glossary's spellings only, or nothing because `custom_vocabulary` covers them (probe 3).
 - If probe 3 shows `custom_vocabulary` works together with diarization: should the glossary go into every

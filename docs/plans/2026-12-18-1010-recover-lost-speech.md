@@ -3,7 +3,7 @@ kind: plan
 date: 2026-12-18
 code_repo: simon-buildcrew/mic-to-markdown
 code_sha: see the commit that last changed this file
-status: planned and reviewed; implementation next
+status: implemented; replayed on SBC045
 ---
 
 # Recovering speech that Gemini drops or refuses
@@ -76,12 +76,17 @@ one `ChunkWords` for the chunk, with every word in chunk time, plus notes.
 1. Encode and transcribe the piece (the whole chunk, at first).
 2. **Refused:**
    - when the piece is at most `MIN_PIECE_SEC` (30 s) long, or the chunk's extra requests have reached
-     `MAX_EXTRA_REQUESTS` (16), give up on it: no words, and a note "Gemini refused to transcribe this part"
+     `MAX_EXTRA_REQUESTS` (16), give up on it: no words, and a note "Gemini refused to transcribe the next N s"
      for the piece's own stretch;
-   - otherwise split it into two halves that overlap by `min(overlapSec, duration / 4)`, centred on the middle,
-     recover each half the same way, left first, and merge the two results:
+   - otherwise split it into two halves that overlap by `min(overlapSec, HALVES_OVERLAP_SEC, duration / 8)`,
+     centred on the middle, recover each half the same way, left first, and merge the two results.
+     `HALVES_OVERLAP_SEC` is 10 s: enough words to link the halves' speakers, and short enough that the refused
+     spot seldom lies in both halves. With the full chunk overlap of 60 s, one refused second at 437 s lay in
+     both halves at several levels and gave five notes and 18 requests; at 10 s it gives one note of 26 s and
+     12 requests:
+     - every further request's speaker ids get the suffix `#<request number>`, so they cannot collide;
      - the right half's speakers are mapped onto the left half's by `linkPair` over their overlap; an unmapped
-       speaker keeps its own id, prefixed with the half's start second so it cannot collide;
+       speaker keeps its own id and goes into the merged result's `mayRepeat` list (below);
      - the words are cut at the overlap as `keptWords` cuts two chunks;
      - a half that was given up contributes nothing, and the other half's words stay whole.
 3. **Answered:** find its silent spans. For each one, left to right:
@@ -92,8 +97,21 @@ one `ChunkWords` for the chunk, with every word in chunk time, plus notes.
    - otherwise B is sent, through steps 1 and 2, so a refused B is halved. B's own silent spans are noted,
      never re-sent, which bounds the requests;
    - B's speakers are mapped onto the piece's by `linkPair` over the shared stretches; B's words inside
-     `[g0, g1)` are added to the piece's words; if B has none there, the span gets a note.
+     `[g0, g1)` are added to the piece's words; if B has none there, the span gets a note;
+   - a word of B that `sameWord` matches with a word of the piece's own answer is not added. Two requests'
+     clocks differ by a fraction of a second, so the word just after the span can fall inside it on B's clock;
+     with no overlap this repeated that word;
+   - B's speakers that no vote mapped go into `mayRepeat`.
 4. The chunk's words are sorted by time and returned.
+
+**`mayRepeat`.** `ChunkWords.mayRepeat` lists the speakers of a chunk that came from a further request and
+that no vote tied to the chunk's other speakers. Such a speaker may be a person the chunk already has under
+another id. The generous policy's elimination step assumes that each of a chunk's speakers is a different
+person, so neither `linkSpeakers` nor the merges inside `recoverChunk` link a `mayRepeat` speaker by
+elimination; only a vote links it. Without this, the property test found refusals near 213 s at a 113 s overlap
+cutting two neighbouring chunks into pieces, and elimination paired one chunk's leftover id for person B with
+the other's for person A, under one label. A chunk transcribed in one request has no `mayRepeat` speakers, so
+linking of ordinary chunks is unchanged.
 
 `transcribeSession` keeps a chunk with no words in the assembly list, so link numbering keeps meaning planned
 chunks. `cutBetween` returns no cut when either side has no words, so a neighbour keeps its overlap words
@@ -107,7 +125,8 @@ whole instead of losing the half beyond the overlap's middle.
   errs towards the cleanup asking before deleting.
 - A silent span's note covers the span, and the files the span falls in keep it.
 - The existing coverage note is replaced by these notes; its constant `COVERAGE_GAP_SEC` stays the silent-span
-  threshold.
+  threshold. A chunk with no words at all gets "chunk N has no words for the next N s; the transcription may
+  have failed for it.", so the note states what it covers.
 
 ### The client
 
@@ -118,8 +137,8 @@ whole instead of losing the half beyond the overlap's middle.
 ## Bounds
 
 - Requests per chunk, at most `MAX_EXTRA_REQUESTS` (16) beyond the first:
-  - one refused spot: halves of 840 s are 450, 255, 157.5, 98.4, 61.5, 38.4 and 24 s long (half plus the
-    overlap, which is 60 s until a quarter of the piece is shorter), so 7 levels and about 14 requests;
+  - one refused spot: halves of 840 s are 425, 217.5, 113.8, 61.9, 34.8 and 19.6 s long (half plus half the
+    overlap, which is 10 s until an eighth of the piece is shorter), so 6 levels and about 12 requests;
   - a refused stretch of several minutes refuses every small piece inside it; the cap stops it and the rest is
     noted. Without a cap a wholly refused chunk would cost about 100 requests, a third of the free tier's 300
     per day;
@@ -136,23 +155,26 @@ whole instead of losing the half beyond the overlap's middle.
   words (red today: the cut falls at the overlap's middle).
 - `geminiClient.test.ts`: a 400 with `code: "safety"` throws a `GeminiError` with `code` `safety` after one
   attempt (red today: no `code`).
-- `pipeline.test.ts`, with chunks of 300 s so a silent span fits, and a fake transcriber whose two speakers
-  alternate, whose speaker ids are renumbered per request, and whose clock is shifted per request, as in
-  `transcript.property.test.ts`:
-  - a fake that refuses any piece containing second 137 yields a transcript, a note no longer than 30 s plus
-    the overlap, and every word outside it, under two labels;
-  - a fake that stops hearing words after second 100 of the first chunk yields B's words and no note;
-  - the same fake with B silent too yields one note, and the next chunk's words are all kept;
-  - a wholly silent chunk sends no extra request;
-  - a refused chunk no longer fails the session;
-  - a gap that starts within one overlap of the chunk's start, and one that ends within one overlap of its end.
-- `pipeline.property.test.ts`: for random refused seconds, silent spans and overlaps from 0 to 120 s, every
-  spoken word outside a noted stretch appears exactly once and in order, timestamps never go backwards, and the
-  request count stays within the bound.
-- Replay, a probe and not part of the suite: the recorded SBC045 responses (the chunk cut short at 6:52 and the
-  request for 1132 to 1620 s) through `recoverChunk` with a fake that returns them, scored with
-  `probes/score.ts` before and after. The records are CC BY-ND and stay private; the numbers go into the probe
-  note.
+- `pipeline.test.ts`, on 800 s of conversation in 300 s chunks with a 60 s overlap, through the fake in
+  `tests/fixtures/conversation.ts`: two people alternate every 20 s, one word every 2 s, and every request
+  renumbers its speakers and shifts its clock:
+  - a fake that refuses any piece containing second 437 yields a transcript, one note of at most 30 s over
+    437 s, every word outside it once and in order, one person per label, and the note in the file's state;
+  - a fake whose full request for the chunk at 240 s stops hearing words after 330 s yields every word, no
+    note, five requests and two labels;
+  - the same stretch silent in every request yields one "also when sent again" note, and the next chunk's
+    words are all kept;
+  - a meeting that ends at 470 s sends no extra request for the two silent chunks after it;
+  - a gap that starts just after the chunk does, and one that ends just before it does, are filled;
+  - with no overlap, the word after a filled stretch is not repeated;
+  - refusals near 213 s at a 113 s overlap leave one person per label.
+- `pipeline.property.test.ts`: for random refused seconds, one dropped stretch of 70 to 250 s in a planned
+  chunk's request, and overlaps from 0 to 120 s, every spoken word outside a noted stretch appears exactly once
+  and in order, every label belongs to one person, and the requests stay within 17 per chunk.
+- Replay, a probe and not part of the suite (`probes/replay-recovery.mjs`): the recorded SBC045 responses
+  through `recoverChunk` with a fake that answers each request from the record cut at the same offsets, scored
+  against the reference before and after. The records are CC BY-ND and stay private; the numbers are in
+  `docs/probes/2026-12-18-dialogues/replay-SBC045-ov60-chunk1.json` and the probe note.
 
 ## Not in this plan
 
