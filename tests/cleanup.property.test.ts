@@ -13,7 +13,7 @@ const folder = fc
       // A transcribed record that does not fit: a coverage note, or another file's size or modified time.
       flaw: fc.constantFrom<'none' | 'note' | 'size' | 'modified'>('none', 'none', 'none', 'note', 'size', 'modified'),
     }),
-    { minLength: 1, maxLength: 120 },
+    { minLength: 1, maxLength: 120, size: 'max' },
   )
   .map((recs) => {
     const files: WavEntry[] = recs.map((r, i) => ({ name: `audio_${String(i).padStart(4, '0')}_orig.wav`, sizeBytes: r.sizeBytes, startedAtMs: i * 1000, lastModifiedMs: i * 1000 + 1000, durationSec: 1 }));

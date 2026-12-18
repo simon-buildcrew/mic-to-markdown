@@ -9,6 +9,7 @@ const day = fc
   .array(fc.record({ startSec: fc.integer({ min: 0, max: 80_000 }), durationSec: fc.integer({ min: 1, max: 1800 }) }), {
     minLength: 1,
     maxLength: 30,
+    size: 'max',
   })
   .map((recs) => {
     const seen = new Set<number>();
