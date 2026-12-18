@@ -62,6 +62,75 @@ function overlapOf(a: Chunk, b: Chunk): { from: number; to: number } | null {
 
 const firstAppearance = (words: Word[]) => [...new Set(words.map((w) => w.speaker))];
 
+/** A word on a clock shared by the two lists being linked. */
+export interface TimedWord {
+  speaker: string;
+  text: string;
+  at: number;
+}
+
+export interface PairLink {
+  speaker: string;
+  /** The earlier list's speaker this one is. */
+  to: string;
+  via: 'vote' | 'elimination';
+  votes?: number;
+  words?: number;
+}
+
+/**
+ * Which speakers of a later word list are speakers of an earlier one, from the words both lists hold:
+ * `prevShared` and `curShared` are each list's words inside the audio both heard, on one clock.
+ * `prevSpeakers` and `curSpeakers` are every speaker of each list, including those silent in the shared audio,
+ * which the generous policy's elimination step counts.
+ * `minVotes`: how many of a speaker's shared words must match one earlier speaker before the two are linked.
+ */
+export function linkPair(
+  prevShared: TimedWord[],
+  curShared: TimedWord[],
+  prevSpeakers: string[],
+  curSpeakers: string[],
+  policy: LinkPolicy,
+  { minVotes = MIN_VOTES }: { minVotes?: number } = {},
+): PairLink[] {
+  // Votes: for each speaker here, which earlier speaker said the same words at the same time.
+  const candidates: { speaker: string; to: string; votes: number; words: number }[] = [];
+  for (const speaker of [...new Set(curShared.map((w) => w.speaker))]) {
+    const own = curShared.filter((w) => w.speaker === speaker);
+    const tally = new Map<string, number>();
+    for (const w of own) {
+      const match = prevShared.find((p) => norm(p.text) === norm(w.text) && Math.abs(p.at - w.at) <= MATCH_TOLERANCE_SEC);
+      if (match) tally.set(match.speaker, (tally.get(match.speaker) ?? 0) + 1);
+    }
+    for (const [to, votes] of tally) {
+      if (votes >= minVotes && votes * 2 > own.length) candidates.push({ speaker, to, votes, words: own.length });
+    }
+  }
+  // Strongest evidence first; an earlier speaker goes to one speaker only.
+  candidates.sort((a, b) => b.votes - a.votes);
+  const links: PairLink[] = [];
+  const linked = new Set<string>();
+  const used = new Set<string>();
+  for (const c of candidates) {
+    if (linked.has(c.speaker) || used.has(c.to)) continue;
+    linked.add(c.speaker);
+    used.add(c.to);
+    links.push({ speaker: c.speaker, to: c.to, via: 'vote', votes: c.votes, words: c.words });
+  }
+
+  if (policy === 'generous') {
+    // A speaker whose shared words matched an earlier speaker that a stronger match took is still that
+    // speaker's person, Gemini having split them in two, so it never pairs with someone else by elimination.
+    const voted = new Set(candidates.map((c) => c.speaker));
+    const leftHere = curSpeakers.filter((s) => !linked.has(s) && !voted.has(s));
+    const leftBefore = prevSpeakers.filter((s) => !used.has(s));
+    if (leftHere.length === 1 && leftBefore.length === 1) {
+      links.push({ speaker: leftHere[0]!, to: leftBefore[0]!, via: 'elimination' });
+    }
+  }
+  return links;
+}
+
 /**
  * `minVotes`: how many of a speaker's overlap words must match one speaker of the previous chunk before the two
  * are linked; a speaker with fewer gets a new label.
@@ -82,46 +151,15 @@ export function linkSpeakers(
     const ov = prev ? overlapOf(prev.chunk, cur.chunk) : null;
 
     if (prev && ov) {
-      const inOverlap = (c: ChunkWords) =>
-        c.words.map((w) => ({ ...w, run: c.chunk.startSec + w.startSec })).filter((w) => w.run >= ov.from && w.run < ov.to);
-      const prevWords = inOverlap(prev);
-      const curWords = inOverlap(cur);
-
-      // Votes: for each speaker here, which earlier speaker said the same words at the same time.
-      const candidates: { speaker: string; label: string; votes: number; words: number }[] = [];
-      for (const speaker of firstAppearance(curWords)) {
-        const own = curWords.filter((w) => w.speaker === speaker);
-        const tally = new Map<string, number>();
-        for (const w of own) {
-          const match = prevWords.find((p) => norm(p.text) === norm(w.text) && Math.abs(p.run - w.run) <= MATCH_TOLERANCE_SEC);
-          if (match) tally.set(match.speaker, (tally.get(match.speaker) ?? 0) + 1);
-        }
-        for (const [prevSpeaker, votes] of tally) {
-          if (votes >= minVotes && votes * 2 > own.length) {
-            candidates.push({ speaker, label: labels[i - 1]![prevSpeaker]!, votes, words: own.length });
-          }
-        }
-      }
-      // Strongest evidence first; a label goes to one speaker only.
-      candidates.sort((a, b) => b.votes - a.votes);
-      const used = new Set<string>();
-      for (const c of candidates) {
-        if (map[c.speaker] || used.has(c.label)) continue;
-        map[c.speaker] = c.label;
-        used.add(c.label);
-        links.push({ chunkIndex: i, speaker: c.speaker, label: c.label, via: 'vote', votes: c.votes, words: c.words });
-      }
-
-      if (policy === 'generous') {
-        // A speaker whose overlap words matched a label that a stronger match took is still that label's
-        // person, Gemini having split them in two, so it never pairs with someone else by elimination.
-        const voted = new Set(candidates.map((c) => c.speaker));
-        const leftHere = firstAppearance(cur.words).filter((s) => !map[s] && !voted.has(s));
-        const leftBefore = [...new Set(Object.values(labels[i - 1]!))].filter((l) => !used.has(l));
-        if (leftHere.length === 1 && leftBefore.length === 1) {
-          map[leftHere[0]!] = leftBefore[0]!;
-          links.push({ chunkIndex: i, speaker: leftHere[0]!, label: leftBefore[0]!, via: 'elimination' });
-        }
+      const shared = (c: ChunkWords) =>
+        c.words
+          .map((w) => ({ speaker: w.speaker, text: w.text, at: c.chunk.startSec + w.startSec }))
+          .filter((w) => w.at >= ov.from && w.at < ov.to);
+      const pairs = linkPair(shared(prev), shared(cur), firstAppearance(prev.words), firstAppearance(cur.words), policy, { minVotes });
+      for (const l of pairs) {
+        const label = labels[i - 1]![l.to]!;
+        map[l.speaker] = label;
+        links.push({ chunkIndex: i, speaker: l.speaker, label, via: l.via, ...(l.via === 'vote' ? { votes: l.votes, words: l.words } : {}) });
       }
     }
 
