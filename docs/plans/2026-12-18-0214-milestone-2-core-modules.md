@@ -270,6 +270,7 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 - Status from another device arrives through the transcripts in the Git workspace, not through the state file.
 - A `_processed` file is deleted together with its `_orig` file.
 - The post-processing default model is `gemini-4-hydrogen`.
+- A transcript line is one speaker turn; the same speaker starts a new line after a pause of more than 10 s.
 
 ## Open for Simon
 
