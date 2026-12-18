@@ -1,0 +1,107 @@
+{
+  "matchSec": 1,
+  "slices": {
+    "SBC045-gapA": {
+      "meeting": "SBC045",
+      "fromSec": 1132,
+      "toSec": 1620,
+      "refused": null,
+      "wordsReturned": 651,
+      "referenceWords": 755,
+      "referenceMatched": 574
+    },
+    "SBC045-gapB": {
+      "meeting": "SBC045",
+      "fromSec": 1265,
+      "toSec": 1522,
+      "refused": null,
+      "wordsReturned": 358,
+      "referenceWords": 273,
+      "referenceMatched": 194
+    },
+    "SBC044-h1": {
+      "meeting": "SBC044",
+      "fromSec": 832,
+      "toSec": 1252,
+      "refused": "safety",
+      "wordsReturned": 0,
+      "referenceWords": 1564,
+      "referenceMatched": 0
+    },
+    "SBC044-h2": {
+      "meeting": "SBC044",
+      "fromSec": 1252,
+      "toSec": 1672,
+      "refused": null,
+      "wordsReturned": 1507,
+      "referenceWords": 1542,
+      "referenceMatched": 1418
+    },
+    "SBC044-q1": {
+      "meeting": "SBC044",
+      "fromSec": 832,
+      "toSec": 1042,
+      "refused": "safety",
+      "wordsReturned": 0,
+      "referenceWords": 816,
+      "referenceMatched": 0
+    },
+    "SBC044-q2": {
+      "meeting": "SBC044",
+      "fromSec": 1042,
+      "toSec": 1252,
+      "refused": null,
+      "wordsReturned": 698,
+      "referenceWords": 748,
+      "referenceMatched": 632
+    }
+  },
+  "repeats": {
+    "SBC044-ov8 chunk 1": {
+      "identical": true,
+      "runs": [
+        {
+          "folder": "../SBC044-ov8",
+          "refused": "safety",
+          "words": 0,
+          "lastWordEndSec": null
+        },
+        {
+          "folder": "SBC044-ov8-chunk1-repeat",
+          "refused": "safety",
+          "words": 0,
+          "lastWordEndSec": null
+        }
+      ]
+    },
+    "SBC045-ov60 chunk 1": {
+      "identical": true,
+      "runs": [
+        {
+          "folder": "../SBC045-ov60",
+          "refused": null,
+          "words": 1370,
+          "lastWordEndSec": 412.18
+        },
+        {
+          "folder": "SBC045-ov60-chunk1-repeat-r1",
+          "refused": null,
+          "words": 1370,
+          "lastWordEndSec": 412.18
+        },
+        {
+          "folder": "SBC045-ov60-chunk1-repeat-r2",
+          "refused": null,
+          "words": 1370,
+          "lastWordEndSec": 412.18
+        },
+        {
+          "folder": "SBC045-ov60-chunk1-repeat-r3",
+          "refused": null,
+          "words": 1370,
+          "lastWordEndSec": 412.18
+        }
+      ]
+    }
+  }
+}
