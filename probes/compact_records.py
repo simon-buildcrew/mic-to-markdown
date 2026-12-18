@@ -18,7 +18,7 @@ WORD_FIELDS = ["speaker", "startSec", "endSec", "text"]
 def compact(raw: dict) -> dict:
     body = json.loads(raw["responses"][-1]["body"])
     out = {k: v for k, v in raw.items() if k not in ("responses", "words")}
-    out["responses"] = [{"status": r["status"]} for r in raw["responses"]]
+    out["responses"] = [{k: r[k] for k in ("status", "at", "headers") if k in r} for r in raw["responses"]]
     # A failed chunk has `error` instead of words; its last body is Gemini's error object.
     keys = ("error",) if "error" in raw else ("status", "usage", "model", "service_tier", "created")
     out["response"] = {k: body.get(k) for k in keys}

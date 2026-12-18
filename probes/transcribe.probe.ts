@@ -52,10 +52,12 @@ it('probe', async () => {
         break;
       }
       sentMin += chunk.durationSec / 60;
-      const responses: { status: number; body: string }[] = [];
+      // `headers` holds what the browser lets a page read, so it shows whether the app could see a Retry-After.
+      const responses: { status: number; at: string; headers: Record<string, string>; body: string }[] = [];
       const recordingFetch: FetchFn = async (url, init) => {
         const res = await fetch(url, init);
-        responses.push({ status: res.status, body: await res.clone().text() });
+        const headers = Object.fromEntries(res.headers.entries());
+        responses.push({ status: res.status, at: new Date().toISOString(), headers, body: await res.clone().text() });
         return res;
       };
       const t1 = performance.now();
