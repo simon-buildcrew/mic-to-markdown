@@ -1,0 +1,2233 @@
+{
+  "SBC006-ov60": {
+    "meeting": "SBC006",
+    "referenceWords": 6051,
+    "chunks": 3,
+    "speakersPerChunk": [
+      3,
+      3,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.054975922953451044
+      },
+      {
+        "fromSec": 780,
+        "toSec": 1620,
+        "rate": 0.007454739084132056
+      },
+      {
+        "fromSec": 1560,
+        "toSec": 1635.662947845805,
+        "rate": 0.022222222222222223
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 3,
+      "speakerErrorRate": 0.030397505845674203,
+      "speakerErrorRateChunkOracle": 0.030397505845674203,
+      "labels": 5,
+      "people": 2,
+      "wordsMatched": 5132,
+      "wordsKept": 5612,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 232,
+          "words": 234,
+          "person": "ALINA",
+          "labelOwner": "ALINA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S4",
+          "via": "new",
+          "person": "LENORE",
+          "labelOwner": "LENORE",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:2",
+          "label": "S5",
+          "via": "new",
+          "person": "ALINA",
+          "labelOwner": "ALINA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 129,
+          "words": 136,
+          "person": "ALINA",
+          "labelOwner": "ALINA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S4",
+          "via": "vote",
+          "votes": 26,
+          "words": 31,
+          "person": "LENORE",
+          "labelOwner": "LENORE",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 3,
+      "speakerErrorRate": 0.030397505845674203,
+      "speakerErrorRateChunkOracle": 0.030397505845674203,
+      "labels": 5,
+      "people": 2,
+      "wordsMatched": 5132,
+      "wordsKept": 5612,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 232,
+          "words": 234,
+          "person": "ALINA",
+          "labelOwner": "ALINA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S4",
+          "via": "new",
+          "person": "LENORE",
+          "labelOwner": "LENORE",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:2",
+          "label": "S5",
+          "via": "new",
+          "person": "ALINA",
+          "labelOwner": "ALINA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 129,
+          "words": 136,
+          "person": "ALINA",
+          "labelOwner": "ALINA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S4",
+          "via": "vote",
+          "votes": 26,
+          "words": 31,
+          "person": "LENORE",
+          "labelOwner": "LENORE",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 3,
+      "speakerErrorRate": 0.030397505845674203,
+      "speakerErrorRateChunkOracle": 0.030397505845674203,
+      "labels": 5,
+      "people": 2,
+      "wordsMatched": 5132,
+      "wordsKept": 5612,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 232,
+          "words": 234,
+          "person": "ALINA",
+          "labelOwner": "ALINA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S4",
+          "via": "new",
+          "person": "LENORE",
+          "labelOwner": "LENORE",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:2",
+          "label": "S5",
+          "via": "new",
+          "person": "ALINA",
+          "labelOwner": "ALINA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 129,
+          "words": 136,
+          "person": "ALINA",
+          "labelOwner": "ALINA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S4",
+          "via": "vote",
+          "votes": 26,
+          "words": 31,
+          "person": "LENORE",
+          "labelOwner": "LENORE",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC006-ov8": {
+    "meeting": "SBC006",
+    "referenceWords": 6051,
+    "chunks": 2,
+    "speakersPerChunk": [
+      3,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.054975922953451044
+      },
+      {
+        "fromSec": 832,
+        "toSec": 1635.6629478458049,
+        "rate": 0.004887218045112782
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 2,
+      "speakerErrorRate": 0.02926258291065158,
+      "speakerErrorRateChunkOracle": 0.02926258291065158,
+      "labels": 4,
+      "people": 2,
+      "wordsMatched": 5126,
+      "wordsKept": 5610,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 27,
+          "words": 29,
+          "person": "ALINA",
+          "labelOwner": "ALINA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S4",
+          "via": "new",
+          "person": "LENORE",
+          "labelOwner": "LENORE",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 2,
+      "speakerErrorRate": 0.02926258291065158,
+      "speakerErrorRateChunkOracle": 0.02926258291065158,
+      "labels": 4,
+      "people": 2,
+      "wordsMatched": 5126,
+      "wordsKept": 5610,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 27,
+          "words": 29,
+          "person": "ALINA",
+          "labelOwner": "ALINA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S4",
+          "via": "new",
+          "person": "LENORE",
+          "labelOwner": "LENORE",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 2,
+      "speakerErrorRate": 0.02926258291065158,
+      "speakerErrorRateChunkOracle": 0.02926258291065158,
+      "labels": 4,
+      "people": 2,
+      "wordsMatched": 5126,
+      "wordsKept": 5610,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 27,
+          "words": 29,
+          "person": "ALINA",
+          "labelOwner": "ALINA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S4",
+          "via": "new",
+          "person": "LENORE",
+          "labelOwner": "LENORE",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC024-ov60": {
+    "meeting": "SBC024",
+    "referenceWords": 2633,
+    "chunks": 2,
+    "speakersPerChunk": [
+      2,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.00702576112412178
+      },
+      {
+        "fromSec": 780,
+        "toSec": 1591.3120181405895,
+        "rate": 0.013646702047005308
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.011194029850746268,
+      "speakerErrorRateChunkOracle": 0.011194029850746268,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 2144,
+      "wordsKept": 2452,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 18,
+          "words": 20,
+          "person": "JENNIFER",
+          "labelOwner": "JENNIFER",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 12,
+          "words": 13,
+          "person": "DAN",
+          "labelOwner": "DAN",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.011194029850746268,
+      "speakerErrorRateChunkOracle": 0.011194029850746268,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 2144,
+      "wordsKept": 2452,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 18,
+          "words": 20,
+          "person": "JENNIFER",
+          "labelOwner": "JENNIFER",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 12,
+          "words": 13,
+          "person": "DAN",
+          "labelOwner": "DAN",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.011194029850746268,
+      "speakerErrorRateChunkOracle": 0.011194029850746268,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 2144,
+      "wordsKept": 2452,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 18,
+          "words": 20,
+          "person": "JENNIFER",
+          "labelOwner": "JENNIFER",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 12,
+          "words": 13,
+          "person": "DAN",
+          "labelOwner": "DAN",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC024-ov8": {
+    "meeting": "SBC024",
+    "referenceWords": 2633,
+    "chunks": 2,
+    "speakersPerChunk": [
+      2,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.00702576112412178
+      },
+      {
+        "fromSec": 832,
+        "toSec": 1591.3120181405895,
+        "rate": 0.008258258258258258
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.007823285780027611,
+      "speakerErrorRateChunkOracle": 0.007823285780027611,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 2173,
+      "wordsKept": 2449,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 11,
+          "words": 12,
+          "person": "JENNIFER",
+          "labelOwner": "JENNIFER",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 2,
+          "words": 3,
+          "person": "DAN",
+          "labelOwner": "DAN",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.007823285780027611,
+      "speakerErrorRateChunkOracle": 0.007823285780027611,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 2173,
+      "wordsKept": 2449,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 11,
+          "words": 12,
+          "person": "JENNIFER",
+          "labelOwner": "JENNIFER",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 2,
+          "words": 3,
+          "person": "DAN",
+          "labelOwner": "DAN",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 1,
+      "speakerErrorRate": 0.007823285780027611,
+      "speakerErrorRateChunkOracle": 0.007823285780027611,
+      "labels": 3,
+      "people": 2,
+      "wordsMatched": 2173,
+      "wordsKept": 2449,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 11,
+          "words": 12,
+          "person": "JENNIFER",
+          "labelOwner": "JENNIFER",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S3",
+          "via": "new",
+          "person": "DAN",
+          "labelOwner": "DAN",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC028-ov60": {
+    "meeting": "SBC028",
+    "referenceWords": 4522,
+    "chunks": 2,
+    "speakersPerChunk": [
+      2,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.002275830678197542
+      },
+      {
+        "fromSec": 780,
+        "toSec": 1517.2640362811792,
+        "rate": 0.0035732516590096988
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.002754131196795193,
+      "speakerErrorRateChunkOracle": 0.002754131196795193,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 3994,
+      "wordsKept": 4282,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 145,
+          "words": 149,
+          "person": "JILL",
+          "labelOwner": "JILL",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 19,
+          "words": 21,
+          "person": "JEFF",
+          "labelOwner": "JEFF",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.002754131196795193,
+      "speakerErrorRateChunkOracle": 0.002754131196795193,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 3994,
+      "wordsKept": 4282,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 145,
+          "words": 149,
+          "person": "JILL",
+          "labelOwner": "JILL",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 19,
+          "words": 21,
+          "person": "JEFF",
+          "labelOwner": "JEFF",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.002754131196795193,
+      "speakerErrorRateChunkOracle": 0.002754131196795193,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 3994,
+      "wordsKept": 4282,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 145,
+          "words": 149,
+          "person": "JILL",
+          "labelOwner": "JILL",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 19,
+          "words": 21,
+          "person": "JEFF",
+          "labelOwner": "JEFF",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC028-ov8": {
+    "meeting": "SBC028",
+    "referenceWords": 4522,
+    "chunks": 2,
+    "speakersPerChunk": [
+      2,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.002275830678197542
+      },
+      {
+        "fromSec": 832,
+        "toSec": 1517.2640362811792,
+        "rate": 0.0016620498614958448
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 1,
+      "speakerErrorRate": 0.0020105554159336515,
+      "speakerErrorRateChunkOracle": 0.0020105554159336515,
+      "labels": 3,
+      "people": 2,
+      "wordsMatched": 3979,
+      "wordsKept": 4272,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 22,
+          "words": 23,
+          "person": "JILL",
+          "labelOwner": "JILL",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S3",
+          "via": "new",
+          "person": "JEFF",
+          "labelOwner": "JEFF",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.0020105554159336515,
+      "speakerErrorRateChunkOracle": 0.0020105554159336515,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 3979,
+      "wordsKept": 4272,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 22,
+          "words": 23,
+          "person": "JILL",
+          "labelOwner": "JILL",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "elimination",
+          "person": "JEFF",
+          "labelOwner": "JEFF",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 1,
+      "speakerErrorRate": 0.0020105554159336515,
+      "speakerErrorRateChunkOracle": 0.0020105554159336515,
+      "labels": 3,
+      "people": 2,
+      "wordsMatched": 3979,
+      "wordsKept": 4272,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 22,
+          "words": 23,
+          "person": "JILL",
+          "labelOwner": "JILL",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S3",
+          "via": "new",
+          "person": "JEFF",
+          "labelOwner": "JEFF",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC029-ov60": {
+    "meeting": "SBC029",
+    "referenceWords": 4965,
+    "chunks": 2,
+    "speakersPerChunk": [
+      2,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.018038852913968548
+      },
+      {
+        "fromSec": 780,
+        "toSec": 1619.8214058956914,
+        "rate": 0.004160887656033287
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.011594202898550725,
+      "speakerErrorRateChunkOracle": 0.011594202898550725,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 4140,
+      "wordsKept": 4608,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S1",
+          "via": "vote",
+          "votes": 156,
+          "words": 159,
+          "person": "SETH",
+          "labelOwner": "SETH",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 32,
+          "words": 34,
+          "person": "LARRY",
+          "labelOwner": "LARRY",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.011594202898550725,
+      "speakerErrorRateChunkOracle": 0.011594202898550725,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 4140,
+      "wordsKept": 4608,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S1",
+          "via": "vote",
+          "votes": 156,
+          "words": 159,
+          "person": "SETH",
+          "labelOwner": "SETH",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 32,
+          "words": 34,
+          "person": "LARRY",
+          "labelOwner": "LARRY",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.011594202898550725,
+      "speakerErrorRateChunkOracle": 0.011594202898550725,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 4140,
+      "wordsKept": 4608,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S1",
+          "via": "vote",
+          "votes": 156,
+          "words": 159,
+          "person": "SETH",
+          "labelOwner": "SETH",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 32,
+          "words": 34,
+          "person": "LARRY",
+          "labelOwner": "LARRY",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC029-ov8": {
+    "meeting": "SBC029",
+    "referenceWords": 4965,
+    "chunks": 2,
+    "speakersPerChunk": [
+      2,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.018038852913968548
+      },
+      {
+        "fromSec": 832,
+        "toSec": 1619.8214058956914,
+        "rate": 0.004518072289156626
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.011583011583011582,
+      "speakerErrorRateChunkOracle": 0.011583011583011582,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 4144,
+      "wordsKept": 4621,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 11,
+          "words": 12,
+          "person": "SETH",
+          "labelOwner": "SETH",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 2,
+          "words": 2,
+          "person": "LARRY",
+          "labelOwner": "LARRY",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.011583011583011582,
+      "speakerErrorRateChunkOracle": 0.011583011583011582,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 4144,
+      "wordsKept": 4621,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 11,
+          "words": 12,
+          "person": "SETH",
+          "labelOwner": "SETH",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 2,
+          "words": 2,
+          "person": "LARRY",
+          "labelOwner": "LARRY",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 1,
+      "speakerErrorRate": 0.011583011583011582,
+      "speakerErrorRateChunkOracle": 0.011583011583011582,
+      "labels": 3,
+      "people": 2,
+      "wordsMatched": 4144,
+      "wordsKept": 4621,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 11,
+          "words": 12,
+          "person": "SETH",
+          "labelOwner": "SETH",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S3",
+          "via": "new",
+          "person": "LARRY",
+          "labelOwner": "LARRY",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC043-ov60": {
+    "meeting": "SBC043",
+    "referenceWords": 6304,
+    "chunks": 2,
+    "speakersPerChunk": [
+      2,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.003175723359209598
+      },
+      {
+        "fromSec": 780,
+        "toSec": 1501.8659863945577,
+        "rate": 0.0041753653444676405
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.003767598651596272,
+      "speakerErrorRateChunkOracle": 0.003767598651596272,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 5043,
+      "wordsKept": 5706,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 110,
+          "words": 134,
+          "person": "ANNETTE",
+          "labelOwner": "ANNETTE",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 76,
+          "words": 80,
+          "person": "ALICE",
+          "labelOwner": "ALICE",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.003767598651596272,
+      "speakerErrorRateChunkOracle": 0.003767598651596272,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 5043,
+      "wordsKept": 5706,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 110,
+          "words": 134,
+          "person": "ANNETTE",
+          "labelOwner": "ANNETTE",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 76,
+          "words": 80,
+          "person": "ALICE",
+          "labelOwner": "ALICE",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.003767598651596272,
+      "speakerErrorRateChunkOracle": 0.003767598651596272,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 5043,
+      "wordsKept": 5706,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 110,
+          "words": 134,
+          "person": "ANNETTE",
+          "labelOwner": "ANNETTE",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 76,
+          "words": 80,
+          "person": "ALICE",
+          "labelOwner": "ALICE",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC043-ov8": {
+    "meeting": "SBC043",
+    "referenceWords": 6304,
+    "chunks": 2,
+    "speakersPerChunk": [
+      2,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.003175723359209598
+      },
+      {
+        "fromSec": 832,
+        "toSec": 1501.8659863945577,
+        "rate": 0.005417607223476298
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.004181600955794504,
+      "speakerErrorRateChunkOracle": 0.004181600955794504,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 5022,
+      "wordsKept": 5714,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 26,
+          "words": 27,
+          "person": "ANNETTE",
+          "labelOwner": "ANNETTE",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S1",
+          "via": "vote",
+          "votes": 5,
+          "words": 6,
+          "person": "ALICE",
+          "labelOwner": "ALICE",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.004181600955794504,
+      "speakerErrorRateChunkOracle": 0.004181600955794504,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 5022,
+      "wordsKept": 5714,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 26,
+          "words": 27,
+          "person": "ANNETTE",
+          "labelOwner": "ANNETTE",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S1",
+          "via": "vote",
+          "votes": 5,
+          "words": 6,
+          "person": "ALICE",
+          "labelOwner": "ALICE",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.004181600955794504,
+      "speakerErrorRateChunkOracle": 0.004181600955794504,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 5022,
+      "wordsKept": 5714,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 26,
+          "words": 27,
+          "person": "ANNETTE",
+          "labelOwner": "ANNETTE",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S1",
+          "via": "vote",
+          "votes": 5,
+          "words": 6,
+          "person": "ALICE",
+          "labelOwner": "ALICE",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC044-ov60": {
+    "meeting": "SBC044",
+    "referenceWords": 6416,
+    "chunks": 3,
+    "speakersPerChunk": [
+      3,
+      0,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0
+      },
+      {
+        "fromSec": 780,
+        "toSec": 1620,
+        "rate": 0
+      },
+      {
+        "fromSec": 1560,
+        "toSec": 1747.4539682539682,
+        "rate": 0
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 2,
+      "speakerErrorRate": 0,
+      "speakerErrorRateChunkOracle": 0,
+      "labels": 4,
+      "people": 2,
+      "wordsMatched": 3123,
+      "wordsKept": 3361,
+      "links": [
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S4",
+          "via": "new",
+          "person": "LAJUAN",
+          "labelOwner": "LAJUAN",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S5",
+          "via": "new",
+          "person": "CAM",
+          "labelOwner": "CAM",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 2,
+      "speakerErrorRate": 0,
+      "speakerErrorRateChunkOracle": 0,
+      "labels": 4,
+      "people": 2,
+      "wordsMatched": 3123,
+      "wordsKept": 3361,
+      "links": [
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S4",
+          "via": "new",
+          "person": "LAJUAN",
+          "labelOwner": "LAJUAN",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S5",
+          "via": "new",
+          "person": "CAM",
+          "labelOwner": "CAM",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 2,
+      "speakerErrorRate": 0,
+      "speakerErrorRateChunkOracle": 0,
+      "labels": 4,
+      "people": 2,
+      "wordsMatched": 3123,
+      "wordsKept": 3361,
+      "links": [
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S4",
+          "via": "new",
+          "person": "LAJUAN",
+          "labelOwner": "LAJUAN",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S5",
+          "via": "new",
+          "person": "CAM",
+          "labelOwner": "CAM",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC044-ov8": {
+    "meeting": "SBC044",
+    "referenceWords": 6416,
+    "chunks": 3,
+    "speakersPerChunk": [
+      3,
+      0,
+      3
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0
+      },
+      {
+        "fromSec": 832,
+        "toSec": 1672,
+        "rate": 0
+      },
+      {
+        "fromSec": 1664,
+        "toSec": 1747.4539682539682,
+        "rate": 0
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 2,
+      "speakerErrorRate": 0,
+      "speakerErrorRateChunkOracle": 0,
+      "labels": 4,
+      "people": 2,
+      "wordsMatched": 2967,
+      "wordsKept": 3195,
+      "links": [
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S4",
+          "via": "new",
+          "person": "LAJUAN",
+          "labelOwner": "LAJUAN",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S5",
+          "via": "new",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:2",
+          "label": "S6",
+          "via": "new",
+          "person": "CAM",
+          "labelOwner": "CAM",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 2,
+      "speakerErrorRate": 0,
+      "speakerErrorRateChunkOracle": 0,
+      "labels": 4,
+      "people": 2,
+      "wordsMatched": 2967,
+      "wordsKept": 3195,
+      "links": [
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S4",
+          "via": "new",
+          "person": "LAJUAN",
+          "labelOwner": "LAJUAN",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S5",
+          "via": "new",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:2",
+          "label": "S6",
+          "via": "new",
+          "person": "CAM",
+          "labelOwner": "CAM",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 2,
+      "speakerErrorRate": 0,
+      "speakerErrorRateChunkOracle": 0,
+      "labels": 4,
+      "people": 2,
+      "wordsMatched": 2967,
+      "wordsKept": 3195,
+      "links": [
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S4",
+          "via": "new",
+          "person": "LAJUAN",
+          "labelOwner": "LAJUAN",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S5",
+          "via": "new",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:2",
+          "label": "S6",
+          "via": "new",
+          "person": "CAM",
+          "labelOwner": "CAM",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC045-ov60": {
+    "meeting": "SBC045",
+    "referenceWords": 4325,
+    "chunks": 3,
+    "speakersPerChunk": [
+      2,
+      3,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.0018066847335140017
+      },
+      {
+        "fromSec": 780,
+        "toSec": 1620,
+        "rate": 0.0018433179723502304
+      },
+      {
+        "fromSec": 1560,
+        "toSec": 1814.7540136054422,
+        "rate": 0.01056338028169014
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 2,
+      "speakerErrorRate": 0.003289473684210526,
+      "speakerErrorRateChunkOracle": 0.003289473684210526,
+      "labels": 4,
+      "people": 2,
+      "wordsMatched": 3648,
+      "wordsKept": 4217,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 117,
+          "words": 126,
+          "person": "PATRICK",
+          "labelOwner": "PATRICK",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 13,
+          "words": 13,
+          "person": "CORINNA",
+          "labelOwner": "CORINNA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:2",
+          "label": "S3",
+          "via": "new",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S4",
+          "via": "new",
+          "person": "CORINNA",
+          "labelOwner": "CORINNA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S5",
+          "via": "new",
+          "person": "PATRICK",
+          "labelOwner": "PATRICK",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 2,
+      "speakerErrorRate": 0.003289473684210526,
+      "speakerErrorRateChunkOracle": 0.003289473684210526,
+      "labels": 4,
+      "people": 2,
+      "wordsMatched": 3648,
+      "wordsKept": 4217,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 117,
+          "words": 126,
+          "person": "PATRICK",
+          "labelOwner": "PATRICK",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 13,
+          "words": 13,
+          "person": "CORINNA",
+          "labelOwner": "CORINNA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:2",
+          "label": "S3",
+          "via": "new",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S4",
+          "via": "new",
+          "person": "CORINNA",
+          "labelOwner": "CORINNA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S5",
+          "via": "new",
+          "person": "PATRICK",
+          "labelOwner": "PATRICK",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 2,
+      "speakerErrorRate": 0.003289473684210526,
+      "speakerErrorRateChunkOracle": 0.003289473684210526,
+      "labels": 4,
+      "people": 2,
+      "wordsMatched": 3648,
+      "wordsKept": 4217,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "vote",
+          "votes": 117,
+          "words": 126,
+          "person": "PATRICK",
+          "labelOwner": "PATRICK",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 13,
+          "words": 13,
+          "person": "CORINNA",
+          "labelOwner": "CORINNA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:2",
+          "label": "S3",
+          "via": "new",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S4",
+          "via": "new",
+          "person": "CORINNA",
+          "labelOwner": "CORINNA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S5",
+          "via": "new",
+          "person": "PATRICK",
+          "labelOwner": "PATRICK",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC045-ov8": {
+    "meeting": "SBC045",
+    "referenceWords": 4325,
+    "chunks": 3,
+    "speakersPerChunk": [
+      2,
+      3,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.003170289855072464
+      },
+      {
+        "fromSec": 832,
+        "toSec": 1672,
+        "rate": 0.0010834236186348862
+      },
+      {
+        "fromSec": 1664,
+        "toSec": 1814.7540136054422,
+        "rate": 0.0189873417721519
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 3,
+      "speakerErrorRate": 0.00407806583163414,
+      "speakerErrorRateChunkOracle": 0.00407806583163414,
+      "labels": 5,
+      "people": 2,
+      "wordsMatched": 3433,
+      "wordsKept": 3841,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 12,
+          "words": 12,
+          "person": "CORINNA",
+          "labelOwner": "CORINNA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S3",
+          "via": "new",
+          "person": "PATRICK",
+          "labelOwner": "PATRICK",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:2",
+          "label": "S4",
+          "via": "new",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S5",
+          "via": "new",
+          "person": "CORINNA",
+          "labelOwner": "CORINNA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S6",
+          "via": "new",
+          "person": "PATRICK",
+          "labelOwner": "PATRICK",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 3,
+      "speakerErrorRate": 0.00407806583163414,
+      "speakerErrorRateChunkOracle": 0.00407806583163414,
+      "labels": 5,
+      "people": 2,
+      "wordsMatched": 3433,
+      "wordsKept": 3841,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 12,
+          "words": 12,
+          "person": "CORINNA",
+          "labelOwner": "CORINNA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S3",
+          "via": "new",
+          "person": "PATRICK",
+          "labelOwner": "PATRICK",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:2",
+          "label": "S4",
+          "via": "new",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S5",
+          "via": "new",
+          "person": "CORINNA",
+          "labelOwner": "CORINNA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S6",
+          "via": "new",
+          "person": "PATRICK",
+          "labelOwner": "PATRICK",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 3,
+      "speakerErrorRate": 0.00407806583163414,
+      "speakerErrorRateChunkOracle": 0.00407806583163414,
+      "labels": 5,
+      "people": 2,
+      "wordsMatched": 3433,
+      "wordsKept": 3841,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 12,
+          "words": 12,
+          "person": "CORINNA",
+          "labelOwner": "CORINNA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S3",
+          "via": "new",
+          "person": "PATRICK",
+          "labelOwner": "PATRICK",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:2",
+          "label": "S4",
+          "via": "new",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:0",
+          "label": "S5",
+          "via": "new",
+          "person": "CORINNA",
+          "labelOwner": "CORINNA",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 2,
+          "speaker": "spk:1",
+          "label": "S6",
+          "via": "new",
+          "person": "PATRICK",
+          "labelOwner": "PATRICK",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC058-ov60": {
+    "meeting": "SBC058",
+    "referenceWords": 3648,
+    "chunks": 2,
+    "speakersPerChunk": [
+      2,
+      3
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.02077562326869806
+      },
+      {
+        "fromSec": 780,
+        "toSec": 1547.3849433106575,
+        "rate": 0.012696041822255415
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 1,
+      "speakerErrorRate": 0.016519823788546256,
+      "speakerErrorRateChunkOracle": 0.016519823788546256,
+      "labels": 3,
+      "people": 2,
+      "wordsMatched": 2724,
+      "wordsKept": 3252,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 37,
+          "words": 40,
+          "person": "SHERI",
+          "labelOwner": "SHERI",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S1",
+          "via": "vote",
+          "votes": 18,
+          "words": 21,
+          "person": "STEVEN",
+          "labelOwner": "STEVEN",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:2",
+          "label": "S3",
+          "via": "new",
+          "person": "SHERI",
+          "labelOwner": "SHERI",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 1,
+      "speakerErrorRate": 0.016519823788546256,
+      "speakerErrorRateChunkOracle": 0.016519823788546256,
+      "labels": 3,
+      "people": 2,
+      "wordsMatched": 2724,
+      "wordsKept": 3252,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 37,
+          "words": 40,
+          "person": "SHERI",
+          "labelOwner": "SHERI",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S1",
+          "via": "vote",
+          "votes": 18,
+          "words": 21,
+          "person": "STEVEN",
+          "labelOwner": "STEVEN",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:2",
+          "label": "S3",
+          "via": "new",
+          "person": "SHERI",
+          "labelOwner": "SHERI",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 1,
+      "speakerErrorRate": 0.016519823788546256,
+      "speakerErrorRateChunkOracle": 0.016519823788546256,
+      "labels": 3,
+      "people": 2,
+      "wordsMatched": 2724,
+      "wordsKept": 3252,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S2",
+          "via": "vote",
+          "votes": 37,
+          "words": 40,
+          "person": "SHERI",
+          "labelOwner": "SHERI",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S1",
+          "via": "vote",
+          "votes": 18,
+          "words": 21,
+          "person": "STEVEN",
+          "labelOwner": "STEVEN",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:2",
+          "label": "S3",
+          "via": "new",
+          "person": "SHERI",
+          "labelOwner": "SHERI",
+          "wrong": false
+        }
+      ]
+    }
+  },
+  "SBC058-ov8": {
+    "meeting": "SBC058",
+    "referenceWords": 3648,
+    "chunks": 2,
+    "speakersPerChunk": [
+      2,
+      2
+    ],
+    "speakerErrorPerChunk": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.02077562326869806
+      },
+      {
+        "fromSec": 832,
+        "toSec": 1547.3849433106575,
+        "rate": 0.015209125475285171
+      }
+    ],
+    "cautious": {
+      "wrongLinks": 0,
+      "splitPersons": 1,
+      "speakerErrorRate": 0.01789627465303141,
+      "speakerErrorRateChunkOracle": 0.01789627465303141,
+      "labels": 3,
+      "people": 2,
+      "wordsMatched": 2738,
+      "wordsKept": 3259,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 13,
+          "words": 13,
+          "person": "SHERI",
+          "labelOwner": "SHERI",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S3",
+          "via": "new",
+          "person": "STEVEN",
+          "labelOwner": "STEVEN",
+          "wrong": false
+        }
+      ]
+    },
+    "generous": {
+      "wrongLinks": 0,
+      "splitPersons": 0,
+      "speakerErrorRate": 0.01789627465303141,
+      "speakerErrorRateChunkOracle": 0.01789627465303141,
+      "labels": 2,
+      "people": 2,
+      "wordsMatched": 2738,
+      "wordsKept": 3259,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 13,
+          "words": 13,
+          "person": "SHERI",
+          "labelOwner": "SHERI",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S1",
+          "via": "elimination",
+          "person": "STEVEN",
+          "labelOwner": "STEVEN",
+          "wrong": false
+        }
+      ]
+    },
+    "cautiousMin5": {
+      "wrongLinks": 0,
+      "splitPersons": 1,
+      "speakerErrorRate": 0.01789627465303141,
+      "speakerErrorRateChunkOracle": 0.01789627465303141,
+      "labels": 3,
+      "people": 2,
+      "wordsMatched": 2738,
+      "wordsKept": 3259,
+      "links": [
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:1",
+          "label": "S2",
+          "via": "vote",
+          "votes": 13,
+          "words": 13,
+          "person": "SHERI",
+          "labelOwner": "SHERI",
+          "wrong": false
+        },
+        {
+          "chunkIndex": 1,
+          "speaker": "spk:0",
+          "label": "S3",
+          "via": "new",
+          "person": "STEVEN",
+          "labelOwner": "STEVEN",
+          "wrong": false
+        }
+      ]
+    }
+  }
+}
