@@ -79,12 +79,13 @@ export function scoreLinking(chunks: ChunkWords[], truthOf: Truth, policy: LinkP
     for (const [speaker, label] of Object.entries(map)) if (!labelOwner.has(label)) labelOwner.set(label, personOf[i]!.get(speaker));
   });
   let wrongLinks = 0;
-  for (const l of links) {
-    if (l.via === 'new') continue;
+  const scoredLinks = links.map((l) => {
     const person = personOf[l.chunkIndex]!.get(l.speaker);
     const owner = labelOwner.get(l.label);
-    if (person !== undefined && owner !== undefined && person !== owner) wrongLinks++;
-  }
+    const wrong = l.via !== 'new' && person !== undefined && owner !== undefined && person !== owner;
+    if (wrong) wrongLinks++;
+    return { ...l, person, labelOwner: owner, wrong };
+  });
 
   const kept = keptWords(chunks).map(({ chunkIndex, word }) => ({
     label: labels[chunkIndex]![word.speaker]!,
@@ -111,5 +112,7 @@ export function scoreLinking(chunks: ChunkWords[], truthOf: Truth, policy: LinkP
     people: labelsPerPerson.size,
     wordsMatched: matched.length,
     wordsKept: kept.length,
+    /** Every speaker of the later chunks: the label it got, how, its true person and the label's first owner. */
+    links: scoredLinks,
   };
 }
