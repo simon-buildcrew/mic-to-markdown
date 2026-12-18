@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-11T16:15:00.000Z",
+  "device": {
+    "name": "Insta360 Mic Pro",
+    "totalCapacityBytes": 31000000000,
+    "filePattern": "*_orig*.wav"
+  },
+  "settings": {
+    "chunkDurationSec": 840,
+    "chunkOverlapSec": 8,
+    "sessionGapSec": 10,
+    "minFreeHours": 24,
+    "estimatedBytesPerHour": 691200000,
+    "postProcessingEnabled": false,
+    "postProcessingModel": "gemini-2.5-flash",
+    "glossary": [
+      "BuildCrew",
+      "IFC",
+      "Loxone",
+      "Proxmox"
+    ]
+  },
+  "files": {
+    "audio_261211_090000_32bit_orig.wav": {
+      "sizeBytes": 345600044,
+      "lastModifiedMs": 1796981400000,
+      "startedAt": "2026-12-11T09:00:00.000Z",
+      "durationSec": 1800,
+      "status": "transcribed",
+      "sessionId": "2026-12-11_09-00",
+      "transcribedAt": "2026-12-11T16:10:12.000Z",
+      "outputFile": "2026-12-11_09-00_transkript.md",
+      "model": "gemini-transcribe-1",
+      "postProcessed": false,
+      "errorMessage": null
+    }
+  },
+  "sessions": {
+    "2026-12-11_09-00": {
+      "startedAt": "2026-12-11T09:00:00.000Z",
+      "sourceFiles": [
+        "audio_261211_090000_32bit_orig.wav",
+        "audio_261211_093000_32bit_orig.wav"
+      ],
+      "outputFile": "2026-12-11_09-00_transkript.md",
+      "transcribedAt": "2026-12-11T16:10:12.000Z"
+    }
+  }
+}

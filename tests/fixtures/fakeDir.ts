@@ -1,0 +1,49 @@
+// An in-memory stand-in for a FileSystemDirectoryHandle, with the subset of the API the app uses.
+// Writes become visible only on close(), as with Chromium's createWritable().
+
+import type { DirHandle } from '../../src/core/fs';
+
+export class FakeDir implements DirHandle {
+  readonly files = new Map<string, string>();
+  writes = 0;
+
+  constructor(
+    initial: Record<string, string> = {},
+    readonly writable = true,
+  ) {
+    for (const [k, v] of Object.entries(initial)) this.files.set(k, v);
+  }
+
+  async getFileHandle(name: string, opts: { create?: boolean } = {}) {
+    if (!this.files.has(name)) {
+      if (!opts.create) throw new DOMException(`${name} not found`, 'NotFoundError');
+      if (!this.writable) throw new DOMException('read-only', 'NotAllowedError');
+      this.files.set(name, '');
+    }
+    return {
+      getFile: async () => new Blob([this.files.get(name) ?? '']),
+      createWritable: async () => {
+        if (!this.writable) throw new DOMException('read-only', 'NotAllowedError');
+        let pending = '';
+        return {
+          write: async (data: string) => {
+            pending += data;
+          },
+          close: async () => {
+            this.files.set(name, pending);
+            this.writes++;
+          },
+        };
+      },
+    };
+  }
+
+  async removeEntry(name: string) {
+    if (!this.writable) throw new DOMException('read-only', 'NotAllowedError');
+    if (!this.files.delete(name)) throw new DOMException(`${name} not found`, 'NotFoundError');
+  }
+
+  async *keys() {
+    yield* this.files.keys();
+  }
+}

@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "transcribe-state.schema.json",
+  "title": "MicTranscribeState",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "updatedAt",
+    "settings",
+    "files",
+    "sessions"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": {
+      "type": "integer",
+      "const": 1
+    },
+    "updatedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "device": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "totalCapacityBytes": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "filePattern": {
+          "type": "string"
+        }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "required": [
+        "chunkDurationSec",
+        "chunkOverlapSec",
+        "sessionGapSec",
+        "minFreeHours",
+        "postProcessingEnabled",
+        "glossary"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "chunkDurationSec": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 840,
+          "default": 840
+        },
+        "chunkOverlapSec": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "default": 8
+        },
+        "sessionGapSec": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 300,
+          "default": 10
+        },
+        "minFreeHours": {
+          "type": "number",
+          "minimum": 1,
+          "default": 24
+        },
+        "estimatedBytesPerHour": {
+          "type": "integer",
+          "default": 691200000
+        },
+        "postProcessingEnabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "postProcessingModel": {
+          "type": "string",
+          "default": "gemini-2.5-flash"
+        },
+        "glossary": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "description": "Keyed by relative filename on the microphone storage.",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "sizeBytes",
+          "lastModifiedMs",
+          "durationSec",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lastModifiedMs": {
+            "type": "integer"
+          },
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "durationSec": {
+            "type": "number",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "transcribed",
+              "skipped",
+              "error"
+            ]
+          },
+          "sessionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transcribedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "outputFile": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "postProcessed": {
+            "type": "boolean"
+          },
+          "errorMessage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "sessions": {
+      "type": "object",
+      "description": "Grouped recording sessions mapped to one output Markdown file.",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "startedAt",
+          "sourceFiles",
+          "outputFile",
+          "transcribedAt"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "startedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sourceFiles": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "outputFile": {
+            "type": "string"
+          },
+          "transcribedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    }
+  }
+}

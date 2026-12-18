@@ -1,0 +1,139 @@
+import 'fake-indexeddb/auto';
+import Ajv2020 from 'ajv/dist/2020';
+import addFormats from 'ajv-formats';
+import { describe, expect, it } from 'vitest';
+import schema from '../src/core/transcribe-state.schema.json';
+import {
+  STATE_FILE,
+  StateFileError,
+  fallbackStore,
+  micFolderStore,
+  reconcileFromTranscripts,
+  serializeState,
+  validateState,
+} from '../src/core/stateStore';
+import type { State } from '../src/core/types';
+import example from './fixtures/spec-example-state.json';
+import { FakeDir } from './fixtures/fakeDir';
+
+const ajv = addFormats(new Ajv2020({ strict: false }));
+const schemaValid = ajv.compile(schema);
+const clone = <T>(x: T): T => structuredClone(x);
+const EXAMPLE = example as State;
+
+describe('validateState', () => {
+  it("accepts the spec's example state, as the schema does", () => {
+    expect(schemaValid(EXAMPLE)).toBe(true);
+    expect(validateState(EXAMPLE)).toEqual({ ok: true, state: EXAMPLE });
+  });
+
+  it.each([
+    ['an unknown top-level field', (s: any) => (s.apiKey = 'x')],
+    ['an unknown file field', (s: any) => (s.files['audio_261211_090000_32bit_orig.wav'].note = 'x')],
+    ['schemaVersion 2', (s: any) => (s.schemaVersion = 2)],
+    ['an unknown status', (s: any) => (s.files['audio_261211_090000_32bit_orig.wav'].status = 'done')],
+    ['a missing required setting', (s: any) => delete s.settings.glossary],
+    ['a session without source files', (s: any) => (s.sessions['2026-12-11_09-00'].sourceFiles = [])],
+  ])('rejects %s, as the schema does', (_label, mutate) => {
+    const s = clone(EXAMPLE);
+    mutate(s);
+    expect(schemaValid(s)).toBe(false);
+    expect(validateState(s).ok).toBe(false);
+  });
+});
+
+describe('validateState at the schema bounds', () => {
+  const fields = ['chunkDurationSec', 'chunkOverlapSec', 'sessionGapSec', 'minFreeHours'] as const;
+  // Each bound, its neighbours, and a fraction inside every range, which the integer fields must reject.
+  const values = [-1, 0, 0.5, 1, 15.5, 29, 30, 31, 59, 60, 61, 100.5, 299, 300, 301, 839, 840, 841];
+  it.each(fields.flatMap((f) => values.map((v) => [f, v] as const)))('settings.%s = %s agrees with the schema', (field, value) => {
+    const s: any = clone(EXAMPLE);
+    s.settings[field] = value;
+    expect(validateState(s).ok).toBe(schemaValid(s));
+  });
+});
+
+describe('serializeState', () => {
+  it('drops fields the schema does not know, so an API key placed anywhere never reaches the file', () => {
+    const s: any = clone(EXAMPLE);
+    s.apiKey = 'AIza-SECRET-1';
+    s.settings.apiKey = 'AIza-SECRET-2';
+    s.files['audio_261211_090000_32bit_orig.wav'].apiKey = 'AIza-SECRET-3';
+    const text = serializeState(s);
+    expect(text).not.toMatch(/apiKey|AIza-SECRET/);
+    expect(schemaValid(JSON.parse(text))).toBe(true);
+    expect(JSON.parse(text)).toEqual(EXAMPLE);
+  });
+});
+
+describe('micFolderStore', () => {
+  it('reads null when the folder has no state file yet', async () => {
+    expect(await micFolderStore(new FakeDir()).read()).toBeNull();
+  });
+
+  it('round-trips a state through the file', async () => {
+    const dir = new FakeDir();
+    const store = micFolderStore(dir);
+    await store.write(EXAMPLE);
+    expect(await store.read()).toEqual(EXAMPLE);
+    expect(dir.writes).toBe(1);
+  });
+
+  it.each([
+    ['not JSON', '{ broken'],
+    ['schemaVersion 2', JSON.stringify({ ...EXAMPLE, schemaVersion: 2 })],
+    ['an unknown field', JSON.stringify({ ...EXAMPLE, futureField: true })],
+  ])('reports a state file with %s and never overwrites it', async (_label, content) => {
+    const dir = new FakeDir({ [STATE_FILE]: content });
+    const store = micFolderStore(dir);
+    await expect(store.read()).rejects.toBeInstanceOf(StateFileError);
+    await expect(store.write(EXAMPLE)).rejects.toBeInstanceOf(StateFileError);
+    expect(dir.files.get(STATE_FILE)).toBe(content);
+  });
+});
+
+describe('fallbackStore', () => {
+  it("shows the mic's records together with this browser's, and writes only to IndexedDB", async () => {
+    const micText = serializeState(EXAMPLE);
+    const mic = new FakeDir({ [STATE_FILE]: micText }, false);
+    const store = fallbackStore(mic, `test-${Math.random()}`);
+
+    const local = clone(EXAMPLE);
+    local.files['audio_261211_140000_32bit_orig.wav'] = { sizeBytes: 1, lastModifiedMs: 0, durationSec: 1800, status: 'transcribed', transcribedAt: '2026-12-12T10:00:00.000Z' };
+    await store.write(local);
+
+    const seen = await store.read();
+    expect(Object.keys(seen!.files).sort()).toEqual(['audio_261211_090000_32bit_orig.wav', 'audio_261211_140000_32bit_orig.wav']);
+    expect(mic.files.get(STATE_FILE)).toBe(micText);
+  });
+
+  it('prefers whichever copy of a file record was transcribed later', async () => {
+    const name = 'audio_261211_090000_32bit_orig.wav';
+    const micState = clone(EXAMPLE);
+    micState.files[name] = { ...micState.files[name]!, status: 'error', transcribedAt: null };
+    const mic = new FakeDir({ [STATE_FILE]: serializeState(micState) }, false);
+    const store = fallbackStore(mic, `test-${Math.random()}`);
+    await store.write(EXAMPLE);
+    expect((await store.read())!.files[name]!.status).toBe('transcribed');
+  });
+});
+
+describe('reconcileFromTranscripts', () => {
+  it('marks every file a transcript in the workspace lists as transcribed, and nothing else', async () => {
+    const state = clone(EXAMPLE);
+    const pending = (n: string) => ({ sizeBytes: 1, lastModifiedMs: 0, durationSec: 1800, status: 'pending' as const });
+    state.files = {
+      'a_orig.wav': pending('a'),
+      'b_orig.wav': pending('b'),
+      'c_orig.wav': pending('c'),
+    };
+    const workspace = new FakeDir({
+      '2026-12-12_10-00_transkript.md': '---\ndate: 2026-12-12T10:00:00+01:00\nmodel: gemini-transcribe-1\nsource_files:\n  - a_orig.wav\n  - b_orig.wav\n---\n\n# Transcript\n',
+      'notes.md': '---\nsource_files:\n  - c_orig.wav\n---\n',
+    });
+    const out = await reconcileFromTranscripts(workspace, state);
+    expect(out.files['a_orig.wav']).toMatchObject({ status: 'transcribed', outputFile: '2026-12-12_10-00_transkript.md', model: 'gemini-transcribe-1' });
+    expect(out.files['b_orig.wav']!.status).toBe('transcribed');
+    expect(out.files['c_orig.wav']!.status).toBe('pending');
+  });
+});
