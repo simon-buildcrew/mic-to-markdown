@@ -3,7 +3,7 @@ kind: plan
 date: 2026-12-18
 code_repo: simon-buildcrew/mic-to-markdown
 code_sha: see the commit that last changed this file
-status: modules built and reviewed; live probes blocked on a Gemini API key (see Probes)
+status: modules built and reviewed; live probes pending
 ---
 
 # Milestone 2: the core modules, test-first
@@ -267,13 +267,21 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 
 ## Probes against the real API
 
-- Key: a Gemini Developer API key in the billed Google Cloud project `buildcrewai-eng-dev-playground`, limited
-  to the Gemini API, kept in the macOS keychain and deleted after the probes (Simon, 2026-12-18). A billed
-  project keeps Google from using the audio to improve its products.
-  - Blocked as of 2026-12-18: simon@buildcrew.ai holds `aiplatform.endpoints.predict` and
-    `serviceusage.services.use` on that project, but not `apikeys.keys.create` or `serviceusage.services.enable`,
-    and the Gemini API (`generativelanguage.googleapis.com`) is not enabled there. Someone with those rights has
-    to create the key, or grant them.
+- Key: a Gemini Developer API key from Simon's own project "Default Gemini Project"
+  (`gen-lang-client-0368685143`), on the free tier, kept in the macOS keychain item
+  `mic-to-markdown-gemini-probe` and deleted after the probes (Simon, 2026-12-18).
+  - Free-tier content stays out of Google's training for users in the EEA, Switzerland and the UK: the Gemini API
+    terms (https://aistudio.google.com/docs/terms, effective 2026-03-23) apply the paid tier's "How Google uses
+    your data" to "unpaid quota in the Gemini API" for them. Elsewhere the free tier's content is used to improve
+    Google's products and may be read by human reviewers.
+  - The same terms allow "only Paid Services when making API Clients available to users" in the EEA, Switzerland
+    or the UK. The probes are Simon's own use; whether the published app counts as making a client available,
+    when each user brings their own key, is open.
+  - Free-tier limits for `gemini-transcribe-1` (https://aistudio.google.com/docs/rate-limits): 30 requests per
+    minute, 100,000 input tokens per minute, 300 requests per day per project. A 14-minute chunk is about
+    21,000 input tokens at 25 tokens per second of audio.
+  - The billed project `buildcrewai-eng-dev-playground` was the first choice and is ruled out: simon@buildcrew.ai
+    lacks `apikeys.keys.create` and `serviceusage.services.enable` there, and the Gemini API is not enabled.
   - Vertex AI is no substitute: it answers `gemini-transcribe-1` with 404 ("Publisher Model ... is not found")
     and its Interactions API with "Model 'gemini-transcribe-1' is not supported", while `gemini-3.8-flash`
     answers 200 on the same project.
