@@ -99,17 +99,17 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 - `groupSessions(files, sessionGapSec)`: sorts by start, puts a file into the previous session when
   `next.startedAt − prev.endedAt ≤ sessionGapSec`, returns sessions newest first.
   - `startedAt` comes from the name; a file without a timestamp falls back to `lastModified − duration`.
-  - When the clock goes back an hour at the end of daylight saving time, a file named after the change seems
-    to start an hour before the previous file ends. A gap within `sessionGapSec` of −3600 s is read as that
-    change: the file stays after its predecessor and its start is moved an hour on.
+  - Daylight saving time waits for Milestone 1. If the mic's clock follows it, a file named after the October
+    change seems to start an hour before the previous file ends, and two files can carry the same time in their
+    names; the right fix depends on how the firmware names them. If the clock does not follow it, nothing needs
+    handling. Tests already run in `Europe/Berlin`, so the case can be added as a test once it is known.
   - Session id: the local start as `YYYY-MM-DD_HH-MM`; a second session starting in the same minute gets
     `_2`.
 - `mergeSessions(a, b)`, `splitSession(session, atFile)` and `excludeFile(session, name)` for the manual
   controls the UI will offer.
 - Tests: the spec's example day (a two-hour morning, a one-hour afternoon) gives two sessions of four and two
   files; a gap of exactly `sessionGapSec` joins, one second more splits; `_processed` and `.crswap` files never
-  appear; a recording across the October change in `Europe/Berlin` keeps its files in recording order.
-  Property: every input file lands in exactly one session, and sessions never overlap in time.
+  appear. Property: every input file lands in exactly one session, and sessions never overlap in time.
 
 ### 3. `src/core/cleanup.ts`
 
