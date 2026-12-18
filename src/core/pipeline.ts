@@ -6,10 +6,10 @@
 // transcribed with no transcript anywhere, and the cleanup would then delete it.
 
 import { isNotFound, type DirHandle } from './fs';
-import { isRefusal } from './geminiClient';
+import { GeminiError, isRefusal } from './geminiClient';
 import { renderMarkdown } from './markdown';
 import type { StateStore } from './stateStore';
-import { assembleTranscript, keptWords, linkPair, sameWord, toWall, type ChunkWords, type LinkPolicy, type Word } from './transcript';
+import { assembleTranscript, firstAppearance, keptWords, linkPair, sameWord, toWall, type ChunkWords, type LinkPolicy, type Word } from './transcript';
 import type { Settings, State } from './types';
 import { chunkBlob, planChunks, subChunk, type Chunk, type Segment, type WavHeader } from './wavHeader';
 
@@ -36,8 +36,10 @@ export interface PipelineDeps {
 }
 
 /**
- * A stretch of a transcribed piece this long without a word is sent again on its own: Gemini can answer
+ * A stretch of a transcribed piece longer than this without a word is sent again on its own: Gemini can answer
  * `completed` and leave out minutes of speech, and a shorter request of the same audio brings most of it back.
+ * It is only noted when that request would be the whole piece, and inside a request that was itself sent to fill
+ * a stretch.
  */
 const COVERAGE_GAP_SEC = 60;
 /** A refused piece is halved until it is this short; then it is left out of the transcript, with a note. */
@@ -50,25 +52,40 @@ const HALVES_OVERLAP_SEC = 10;
 /** Requests per chunk beyond its first, so a chunk Gemini refuses throughout cannot use up the day's quota. */
 const MAX_EXTRA_REQUESTS = 16;
 
-/** A stretch of a piece the transcript lacks, with the note that says so. Times are seconds into `piece`. */
+/** A stretch of a chunk the transcript lacks, with the note that says so. Times are seconds into `piece`. */
 export interface Gap {
   piece: Chunk;
   fromSec: number;
   toSec: number;
   text: string;
-  refused: boolean;
+}
+
+/**
+ * A stretch of a piece no request transcribed, and why. Times are seconds into `piece`.
+ *
+ * - `refused`: Gemini refused it, and the piece was too short to halve or the extra requests were used up;
+ * - `capped`: a stretch without words that was not sent again, because the extra requests were used up;
+ * - `failed`: Gemini failed a further request after the client's retries, with HTTP `status`;
+ * - `silent`: no words, and not sent again, because that request would be the whole piece;
+ * - `silentAgain`: no words, also when sent again.
+ */
+interface Hole {
+  piece: Chunk;
+  fromSec: number;
+  toSec: number;
+  why: 'refused' | 'capped' | 'failed' | 'silent' | 'silentAgain';
+  status?: number;
 }
 
 /**
  * A piece's words, times in seconds into the piece, and the stretches of it no request could transcribe.
- * `cw.mayRepeat` is always set: the speakers of further requests that no vote tied to the piece's others.
+ * `cw.mayRepeat` is always set: the speakers of further requests that no link tied to the piece's others.
  */
 export interface Part {
   cw: ChunkWords & { mayRepeat: string[] };
-  gaps: Gap[];
+  holes: Hole[];
 }
 
-const speakersOf = (words: Word[]) => [...new Set(words.map((w) => w.speaker))];
 
 /** Stretches of more than COVERAGE_GAP_SEC without a word: before the first word, between two, after the last. */
 function silentSpans(words: Word[], durationSec: number): [number, number][] {
@@ -82,6 +99,17 @@ function silentSpans(words: Word[], durationSec: number): [number, number][] {
   return spans;
 }
 
+/** The parts of the stretch `[from, to]` that none of `cut` covers. */
+function without([from, to]: [number, number], cut: { fromSec: number; toSec: number }[]): [number, number][] {
+  let parts: [number, number][] = from < to ? [[from, to]] : [];
+  for (const c of cut) {
+    parts = parts.flatMap(([a, z]): [number, number][] =>
+      c.toSec <= a || c.fromSec >= z ? [[a, z]] : ([[a, c.fromSec], [c.toSec, z]] as [number, number][]).filter(([x, y]) => y > x),
+    );
+  }
+  return parts;
+}
+
 /** `words` of `piece` on the clock of `onto`, a piece that contains it. */
 function shiftOnto(words: Word[], piece: Chunk, onto: Chunk): Word[] {
   const d = piece.startSec - onto.startSec;
@@ -89,11 +117,13 @@ function shiftOnto(words: Word[], piece: Chunk, onto: Chunk): Word[] {
 }
 
 /**
- * Ties the speakers of `words` to those of `onto` with `linkPair`, over the audio both heard (`shared`). Both
- * lists are on one clock; speakers in a list's `mayRepeat` are linked by a vote only.
+ * Ties the speakers of `words` to those of `onto` with `linkPair`, over the audio both heard (`shared`); both
+ * lists are on one clock. Elimination runs only when neither list has `mayRepeat` speakers and a vote linked
+ * someone: two halves share 10 s at most, often a pause, and without a vote there, pairing the leftovers rests
+ * on nothing.
  *
  * - `rename` gives a word its tied speaker of `onto`, or keeps its own;
- * - `untied` lists the speakers of `words` that kept their own id.
+ * - `untied` lists the speakers of `words` that kept their own id while `onto` has speakers they may repeat.
  */
 function tieSpeakers(
   onto: { words: Word[]; mayRepeat: string[] },
@@ -102,11 +132,13 @@ function tieSpeakers(
   policy: LinkPolicy,
 ): { rename: (w: Word) => Word; untied: string[] } {
   const timed = (ws: Word[]) => ws.filter(shared).map((w) => ({ speaker: w.speaker, text: w.text, at: w.startSec }));
-  const distinct = (c: { words: Word[]; mayRepeat: string[] }) => speakersOf(c.words).filter((s) => !c.mayRepeat.includes(s));
-  const to = new Map(linkPair(timed(onto.words), timed(words.words), distinct(onto), distinct(words), policy).map((l) => [l.speaker, l.to]));
+  const pairPolicy = onto.mayRepeat.length || words.mayRepeat.length ? 'cautious' : policy;
+  let links = linkPair(timed(onto.words), timed(words.words), firstAppearance(onto.words), firstAppearance(words.words), pairPolicy);
+  if (!links.some((l) => l.via === 'vote')) links = [];
+  const to = new Map(links.map((l) => [l.speaker, l.to]));
   return {
     rename: (w) => ({ ...w, speaker: to.get(w.speaker) ?? w.speaker }),
-    untied: speakersOf(words.words).filter((s) => !to.has(s)),
+    untied: onto.words.length ? firstAppearance(words.words).filter((s) => !to.has(s)) : [],
   };
 }
 
@@ -123,20 +155,29 @@ export interface RecoverContext {
  * are merged here, so assembly still sees one entry per planned chunk.
  *
  * - Refused: the piece is halved, the halves overlapping, and each half recovered the same way. A piece of at
- *   most MIN_PIECE_SEC, or one past MAX_EXTRA_REQUESTS, is left out with a note.
- * - Answered with a silent span: the span, with up to one overlap of the words around it, is sent again on its
+ *   most MIN_PIECE_SEC, or one refused once the MAX_EXTRA_REQUESTS are used up, is left out with a note.
+ * - Answered with a silent span: the span, with up to `overlapSec` of audio on each side, is sent again on its
  *   own, and its words fill the span. A request sent to fill a span is never re-sent for its own silent spans,
  *   and a span whose request would be the whole piece is only noted: identical audio gets an identical answer.
+ * - A further request Gemini fails (503, 429) leaves its stretch out with a note; only the chunk's first
+ *   request fails the session.
  *
  * A further request's speakers are mapped onto the chunk's by `linkPair` over the audio both heard. One that
  * cannot be mapped keeps an id of its own, `<id>#<request number>`.
  */
-export async function recoverChunk(chunk: Chunk, index: number, ctx: RecoverContext): Promise<Part> {
+export async function recoverChunk(chunk: Chunk, index: number, ctx: RecoverContext): Promise<{ cw: Part['cw']; gaps: Gap[] }> {
   const { overlapSec, deps, policy, signal } = ctx;
   let requests = 0;
 
-  const send = async (piece: Chunk): Promise<Word[] | 'refused' | 'capped'> => {
-    if (requests > MAX_EXTRA_REQUESTS) return 'capped';
+  const capped = () => requests > MAX_EXTRA_REQUESTS;
+
+  /**
+   * The words of one request, or why there are none. A further request that Gemini fails after the client's
+   * retries (503, 429) costs only its own stretch, so it is noted; the chunk's first request still fails the
+   * session, as a chunk with no answer at all would.
+   */
+  const send = async (piece: Chunk): Promise<Word[] | 'refused' | 'capped' | { status?: number }> => {
+    if (capped()) return 'capped';
     const n = requests++;
     signal?.throwIfAborted();
     const mp3 = await deps.encode(chunkBlob(ctx.blobs, piece), signal);
@@ -145,7 +186,9 @@ export async function recoverChunk(chunk: Chunk, index: number, ctx: RecoverCont
       const words = await deps.transcribe(mp3, piece, signal);
       return n === 0 ? words : words.map((w) => ({ ...w, speaker: `${w.speaker}#${n}` }));
     } catch (e) {
+      signal?.throwIfAborted();
       if (isRefusal(e)) return 'refused';
+      if (n > 0 && e instanceof GeminiError) return { status: e.status };
       throw e;
     }
   };
@@ -162,48 +205,35 @@ export async function recoverChunk(chunk: Chunk, index: number, ctx: RecoverCont
     );
     const halves = [left.cw, { chunk: right.cw.chunk, words: right.cw.words.map(rename) }];
     const words = keptWords(halves).map(({ chunkIndex, word }) => shiftOnto([word], halves[chunkIndex]!.chunk, piece)[0]!);
-    return { cw: { chunk: piece, words, mayRepeat: [...left.cw.mayRepeat, ...untied] }, gaps: [...left.gaps, ...right.gaps] };
+    return { cw: { chunk: piece, words, mayRepeat: [...left.cw.mayRepeat, ...untied] }, holes: [...left.holes, ...right.holes] };
   };
 
   const recover = async (piece: Chunk, fillSpans: boolean): Promise<Part> => {
     const res = await send(piece);
-    if (res === 'refused' && piece.durationSec > MIN_PIECE_SEC) {
+    if (res === 'refused' && piece.durationSec > MIN_PIECE_SEC && !capped()) {
       const o = Math.min(overlapSec, HALVES_OVERLAP_SEC, piece.durationSec / 8);
       const mid = piece.durationSec / 2;
       const left = await recover(subChunk(piece, 0, mid + o / 2), fillSpans);
       const right = await recover(subChunk(piece, mid - o / 2, piece.durationSec), fillSpans);
       return merge(piece, left, right);
     }
-    if (res === 'refused' || res === 'capped') {
-      const len = Math.round(piece.durationSec);
-      const text =
-        res === 'refused'
-          ? `Gemini refused to transcribe the next ${len} s; that part is missing.`
-          : `the next ${len} s were not transcribed: Gemini refused parts of chunk ${index + 1}, and its ${MAX_EXTRA_REQUESTS} extra requests are used up.`;
-      return { cw: { chunk: piece, words: [], mayRepeat: [] }, gaps: [{ piece, fromSec: 0, toSec: piece.durationSec, text, refused: true }] };
+    if (!Array.isArray(res)) {
+      const hole: Hole =
+        typeof res === 'string' ? { piece, fromSec: 0, toSec: piece.durationSec, why: res } : { piece, fromSec: 0, toSec: piece.durationSec, why: 'failed', status: res.status };
+      return { cw: { chunk: piece, words: [], mayRepeat: [] }, holes: [hole] };
     }
-    return fillSpans ? fill(piece, res) : { cw: { chunk: piece, words: res, mayRepeat: [] }, gaps: [] };
+    return fillSpans ? fill(piece, res) : { cw: { chunk: piece, words: res, mayRepeat: [] }, holes: [] };
   };
 
   const fill = async (piece: Chunk, original: Word[]): Promise<Part> => {
     let words = original;
     const mayRepeat: string[] = [];
-    const gaps: Gap[] = [];
-    const silent = (a: number, b: number, sentAgain: boolean): Gap => ({
-      piece,
-      fromSec: a,
-      toSec: b,
-      text:
-        piece === chunk && original.length === 0
-          ? `chunk ${index + 1} has no words for the next ${Math.round(b - a)} s; the transcription may have failed for it.`
-          : `no words for the next ${Math.round(b - a)} s${sentAgain ? ', also when sent again' : ''}; the transcription may be incomplete.`,
-      refused: false,
-    });
+    const holes: Hole[] = [];
     for (const [g0, g1] of silentSpans(original, piece.durationSec)) {
       const b0 = Math.max(0, g0 - overlapSec);
       const b1 = Math.min(piece.durationSec, g1 + overlapSec);
       if (b0 === 0 && b1 === piece.durationSec) {
-        gaps.push(silent(g0, g1, false));
+        holes.push({ piece, fromSec: g0, toSec: g1, why: 'silent' });
         continue;
       }
       const b = await recover(subChunk(piece, b0, b1), false);
@@ -219,18 +249,56 @@ export async function recoverChunk(chunk: Chunk, index: number, ctx: RecoverCont
       const added = bWords.filter(inSpan).map(tie.rename);
       mayRepeat.push(...tie.untied.filter((s) => added.some((w) => w.speaker === s)));
       words = [...words, ...added].sort((x, y) => x.startSec - y.startSec);
-      const refused = b.gaps.map((g) => ({ ...g, fromSec: g.fromSec + g.piece.startSec - piece.startSec, toSec: g.toSec + g.piece.startSec - piece.startSec, piece }));
-      gaps.push(...refused);
-      // What of the span the second request did not fill either, unless a refusal there is noted already.
+      // `b`'s own notes, on the piece's clock. Outside the span the piece's first answer has words, so only the
+      // part inside it is missing.
+      const noted = b.holes
+        .map((h) => {
+          const d = h.piece.startSec - piece.startSec;
+          return { ...h, piece, fromSec: Math.max(g0, h.fromSec + d), toSec: Math.min(g1, h.toSec + d) };
+        })
+        .filter((h) => h.toSec > h.fromSec);
+      holes.push(...noted);
+      // Note what of the span stays silent after `b`, apart from what `b`'s notes already cover.
       for (const [a, z] of silentSpans(words, piece.durationSec)) {
-        if (z <= g0 || a >= g1 || refused.some((g) => g.fromSec < z && g.toSec > a)) continue;
-        gaps.push(silent(Math.max(a, g0), Math.min(z, g1), true));
+        for (const [x, y] of without([Math.max(a, g0), Math.min(z, g1)], noted)) {
+          if (y - x > COVERAGE_GAP_SEC) holes.push({ piece, fromSec: x, toSec: y, why: 'silentAgain' });
+        }
       }
     }
-    return { cw: { chunk: piece, words, mayRepeat }, gaps };
+    return { cw: { chunk: piece, words, mayRepeat }, holes };
   };
 
-  return recover(chunk, true);
+  const { cw, holes } = await recover(chunk, true);
+  return { cw, gaps: notesOf(chunk, index, cw.words.length === 0, holes) };
+}
+
+/**
+ * The notes for a chunk's holes, on the chunk's clock. Holes of one kind that overlap or touch become one note:
+ * the two halves of a refused piece overlap, so their refused ends would otherwise give two notes for one spot.
+ */
+function notesOf(chunk: Chunk, index: number, noWords: boolean, holes: Hole[]): Gap[] {
+  const onChunk = holes
+    .map((h) => ({ ...h, fromSec: h.fromSec + h.piece.startSec - chunk.startSec, toSec: h.toSec + h.piece.startSec - chunk.startSec }))
+    .sort((a, b) => a.fromSec - b.fromSec);
+  const merged: typeof onChunk = [];
+  for (const h of onChunk) {
+    const last = merged[merged.length - 1];
+    if (last && last.why === h.why && last.status === h.status && h.fromSec <= last.toSec) last.toSec = Math.max(last.toSec, h.toSec);
+    else merged.push({ ...h });
+  }
+  return merged.map((h) => {
+    const len = Math.round(h.toSec - h.fromSec);
+    const text = {
+      refused: `Gemini refused to transcribe the next ${len} s; that part is missing.`,
+      capped: `no words for the next ${len} s, not sent again: Gemini refused parts of chunk ${index + 1}, and its ${MAX_EXTRA_REQUESTS} extra requests are used up.`,
+      failed: `Gemini did not answer for the next ${len} s (${h.status ? `HTTP ${h.status}` : 'no response'}); that part is missing.`,
+      silent: noWords
+        ? `chunk ${index + 1} has no words for the next ${len} s; the transcription may have failed for it.`
+        : `no words for the next ${len} s; the transcription may be incomplete.`,
+      silentAgain: `no words for the next ${len} s, also when sent again; the transcription may be incomplete.`,
+    }[h.why];
+    return { piece: chunk, fromSec: h.fromSec, toSec: h.toSec, text };
+  });
 }
 
 export async function transcribeSession(
@@ -301,7 +369,8 @@ export async function transcribeSession(
       outputFile: fileName,
       model: opts.model,
       postProcessed: false,
-      // On a transcribed file, the coverage note of a chunk that covers it.
+      // The notes of the stretches in this file that the transcript lacks; the cleanup asks before deleting a
+      // file that has one.
       errorMessage: notes.get(f.name) ?? null,
     };
   }

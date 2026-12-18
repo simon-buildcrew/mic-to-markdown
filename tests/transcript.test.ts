@@ -118,6 +118,15 @@ describe('linkSpeakers', () => {
     expect(generous.links).toContainEqual({ chunkIndex: 1, speaker: 'spk_2', label: 'S1', via: 'elimination' });
   });
 
+  it('never links a speaker listed in mayRepeat by elimination', () => {
+    // As in the test above, spk_2 of B would be linked to spk_1 of A by elimination. Listed in mayRepeat, it may
+    // be a person B already has under spk_1, so it gets a label of its own.
+    const a = { chunk: A, words: [...say('spk_1', 10, 'eins zwei'), ...say('spk_2', 75, 'drei vier fuenf')] };
+    const b = { chunk: B, words: [...say('spk_1', 5, 'drei vier fuenf'), ...say('spk_2', 50, 'sechs')], mayRepeat: ['spk_2'] };
+    expect(linkSpeakers([a, { ...b, mayRepeat: [] }], 'generous').labels[1]).toEqual({ spk_1: 'S2', spk_2: 'S1' });
+    expect(linkSpeakers([a, b], 'generous').labels[1]).toEqual({ spk_1: 'S2', spk_2: 'S3' });
+  });
+
   it('never gives two speakers of one chunk the same label', () => {
     const a = { chunk: A, words: say('spk_1', 72, 'a b c d e f') };
     // Gemini split one person into two speakers in B; both match spk_1 of A.

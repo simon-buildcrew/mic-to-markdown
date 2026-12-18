@@ -206,7 +206,7 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
     the two policies gave identical results, because two or three speakers stayed unlinked at every boundary.
   - On eight recorded two-person conversations, the generous rule made no wrong link at 8 s or 60 s, and gave
     one label per person in four (60 s) or five (8 s) of them. The rest trace to Gemini finding a third
-    speaker inside a chunk, or to a chunk Gemini refused or cut short. On five more four-person AMI
+    speaker inside a chunk, or to a chunk Gemini refused or cut short. On five more AMI
     meetings a longer overlap gave fewer extra labels, while wrong links showed no trend; at 60 s the generous
     rule made two wrong links in one meeting that the cautious rule did not (probe note, "overlap sweep").
   - A speaker who stays unlinked gets a new label, never one already in use.
@@ -262,7 +262,7 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
   `reconcileFromTranscripts` repairs; the reverse order could mark a recording done without a transcript.
 - Each chunk goes through `recoverChunk` (`docs/plans/2026-12-18-1010-recover-lost-speech.md`): a refused
   chunk is halved until only small pieces are missing, and a stretch of more than 60 s without words is sent
-  again on its own. What stays missing gets a coverage note in the transcript at that point. It does not fail
+  again on its own, unless that request would be the whole piece. What stays missing gets a coverage note in the transcript at that point. It does not fail
   the chunk: a meeting can end in silence. The files a noted stretch falls in keep the status `transcribed`
   with the note in `errorMessage`, and the cleanup asks before deleting them.
 - `workspaceWriter(dir, {overwrite})` writes into the workspace folder and refuses an existing transcript

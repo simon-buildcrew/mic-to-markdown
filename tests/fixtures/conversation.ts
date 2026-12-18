@@ -34,7 +34,14 @@ export interface ConversationFaults {
   refusedSecs?: number[];
   /** For a request, the stretch of session audio, [from, to), whose words it leaves out. */
   drop?: (request: { startSec: number; durationSec: number }) => [number, number] | undefined;
+  /** Stretches of session audio, [from, to), where nobody speaks. */
+  pauses?: [number, number][];
+  /** For a request, the HTTP status Gemini fails it with after its retries, such as 503. */
+  fail?: (request: { startSec: number; durationSec: number }) => number | undefined;
 }
+
+/** Whether someone speaks at a session second, given the conversation's pauses. */
+export const spokenAt = (sec: number, pauses: [number, number][] = []) => !pauses.some(([a, b]) => sec >= a && sec < b);
 
 export function conversation(settings: Settings, faults: ConversationFaults = {}) {
   const requests: { startSec: number; durationSec: number }[] = [];
@@ -55,11 +62,14 @@ export function conversation(settings: Settings, faults: ConversationFaults = {}
       if ((faults.refusedSecs ?? []).some((s) => s >= chunk.startSec && s < end)) {
         throw new GeminiError('Gemini API 400: The model output could not be generated.', 400, 'safety');
       }
+      const status = faults.fail?.({ startSec: chunk.startSec, durationSec: chunk.durationSec });
+      if (status) throw new GeminiError(`Gemini API ${status}: high demand`, status);
       const dropped = faults.drop?.({ startSec: chunk.startSec, durationSec: chunk.durationSec });
       const shift = (n % 3) * 0.1;
       const words: Word[] = [];
       for (let audio = Math.ceil(chunk.startSec / 2) * 2; audio < end; audio += 2) {
         if (dropped && audio >= dropped[0] && audio < dropped[1]) continue;
+        if (!spokenAt(audio, faults.pauses)) continue;
         const person = personAt(audio) === 'A' ? 0 : 1;
         const t = audio - chunk.startSec + shift;
         words.push({ speaker: `spk:${(person + n) % 2}`, startSec: t, endSec: t + 0.5, text: `w${audio}` });

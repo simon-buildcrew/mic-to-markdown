@@ -25,7 +25,9 @@ middle of a chunk goes unnoticed. Simon decided on 2026-12-18:
 - a refused stretch is halved, and refused halves are halved again until only a small stretch is missing; the
   transcript gets a note there;
 - every stretch of more than 60 s without words, at a chunk's start, middle or end, is sent again on its own;
-  if it stays empty, the transcript gets a note there.
+  if it stays empty, the transcript gets a note there. Two exceptions, both only noted: a stretch whose request
+  would be the whole piece, since identical audio gets an identical answer (step 3), and a stretch inside a
+  request that was itself sent to fill a stretch, which bounds the requests.
 
 ## Terms
 
@@ -86,36 +88,53 @@ one `ChunkWords` for the chunk, with every word in chunk time, plus notes.
      12 requests:
      - every further request's speaker ids get the suffix `#<request number>`, so they cannot collide;
      - the right half's speakers are mapped onto the left half's by `linkPair` over their overlap; an unmapped
-       speaker keeps its own id and goes into the merged result's `mayRepeat` list (below);
+       speaker keeps its own id and goes into the merged result's `mayRepeat` list (below), unless the left
+       half has no speakers at all;
      - the words are cut at the overlap as `keptWords` cuts two chunks;
      - a half that was given up contributes nothing, and the other half's words stay whole.
 3. **Answered:** find its silent spans. For each one, left to right:
    - piece B is `subChunk(piece, max(0, g0 − overlapSec), min(end, g1 + overlapSec))`, so it shares up to
      `overlapSec` with the words on each side of the span;
    - when B would be the whole piece, nothing is sent: the span gets a note. This covers a wholly silent chunk
-     and a chunk with only a few words near one end. A mic left running in an empty room is the usual cause;
+     and a chunk with only a few words near one end, and also a gap in the middle of a piece no longer than
+     the gap plus `2 × overlapSec`: a short last chunk, a half of a refused piece, or a 300 s chunk at a 120 s
+     overlap. A mic left running in an empty room is the usual cause of the first;
    - otherwise B is sent, through steps 1 and 2, so a refused B is halved. B's own silent spans are noted,
      never re-sent, which bounds the requests;
    - B's speakers are mapped onto the piece's by `linkPair` over the shared stretches; B's words inside
-     `[g0, g1)` are added to the piece's words; if B has none there, the span gets a note;
+     `[g0, g1)` are added to the piece's words;
+   - B's notes (refused, failed) are cut to `[g0, g1)`: outside it the piece's own answer has words. What of the
+     span is still without words, minus B's notes, gets a note where it is longer than 60 s;
    - a word of B that `sameWord` matches with a word of the piece's own answer is not added. Two requests'
      clocks differ by a fraction of a second, so the word just after the span can fall inside it on B's clock;
-     with no overlap this repeated that word;
-   - B's speakers that no vote mapped go into `mayRepeat`.
-4. The chunk's words are sorted by time and returned.
+     with no overlap the word would appear twice;
+   - B's speakers that no link mapped go into `mayRepeat`.
+4. **Failed:** a further request that Gemini fails after the client's retries (503, 429) is treated like a
+   piece given up: no words, and a note "Gemini did not answer for the next N s (HTTP 503)". Only the chunk's
+   first request fails the session.
+5. The chunk's words are sorted by time and returned. Its notes are put on the chunk's clock, and notes of one
+   kind that overlap or touch become one: the two halves of a refused piece overlap, so their refused ends
+   would otherwise give two notes for one spot.
 
 **`mayRepeat`.** `ChunkWords.mayRepeat` lists the speakers of a chunk that came from a further request and
-that no vote tied to the chunk's other speakers. Such a speaker may be a person the chunk already has under
-another id. The generous policy's elimination step assumes that each of a chunk's speakers is a different
-person, so neither `linkSpeakers` nor the merges inside `recoverChunk` link a `mayRepeat` speaker by
-elimination; only a vote links it. Without this, the property test found refusals near 213 s at a 113 s overlap
-cutting two neighbouring chunks into pieces, and elimination paired one chunk's leftover id for person B with
-the other's for person A, under one label. A chunk transcribed in one request has no `mayRepeat` speakers, so
-linking of ordinary chunks is unchanged.
+that no link tied to the chunk's other speakers. Such a speaker may be a person the chunk already has under
+another id. The generous policy's elimination step assumes that each side's speakers are different people, and
+that the speakers a vote took are not among the leftovers. Neither holds once a side has `mayRepeat`
+speakers, so between such a side and its neighbour, in `linkSpeakers` and in the merges inside `recoverChunk`,
+linking falls back to the cautious policy. The property test found both shapes: refusals near 213 s at a
+113 s overlap give two neighbouring chunks leftover ids for B and A, and a refusal at 768 s at a 69 s overlap
+leaves a piece where the vote takes one of B's two ids and elimination would pair the other with A. A chunk
+transcribed in one request has no `mayRepeat` speakers, so linking of ordinary chunks is unchanged.
+
+**Elimination inside a chunk needs a vote.** Two halves share at most 10 s, often a pause. When no vote links
+anyone there, `recoverChunk` links nobody by elimination either: with one speaker left on each side, the
+generous rule would pair two people whose words never met. The property test found this with a pause over
+the shared seconds.
 
 `transcribeSession` keeps a chunk with no words in the assembly list, so link numbering keeps meaning planned
-chunks. `cutBetween` returns no cut when either side has no words, so a neighbour keeps its overlap words
-whole instead of losing the half beyond the overlap's middle.
+chunks. `cutBetween` returns no cut when either side has no words in the overlap, so a neighbour keeps its
+overlap words whole instead of losing the half beyond the overlap's middle. This covers a chunk without any
+words and a chunk or half whose edge piece Gemini refused.
 
 ### Notes and state
 
@@ -167,10 +186,16 @@ whole instead of losing the half beyond the overlap's middle.
   - a meeting that ends at 470 s sends no extra request for the two silent chunks after it;
   - a gap that starts just after the chunk does, and one that ends just before it does, are filled;
   - with no overlap, the word after a filled stretch is not repeated;
-  - refusals near 213 s at a 113 s overlap leave one person per label.
+  - refusals near 213 s at a 113 s overlap, a refusal at 768 s at a 69 s overlap, and a refusal at 759 s with a
+    pause from 769 to 799 s at a 104 s overlap each leave one person per label;
+  - a fill request Gemini fails with 503 gives one note over the span, and the transcript is written;
+  - a chunk refused throughout its first 240 s costs exactly 17 requests and gets one refusal note from 0 s.
+- `transcript.test.ts`: a chunk whose neighbour has words but none in the overlap keeps all its overlap words;
+  a speaker in `mayRepeat` is not linked by elimination.
 - `pipeline.property.test.ts`: for random refused seconds, one dropped stretch of 70 to 250 s in a planned
-  chunk's request, and overlaps from 0 to 120 s, every spoken word outside a noted stretch appears exactly once
-  and in order, every label belongs to one person, and the requests stay within 17 per chunk.
+  chunk's request, pauses of 4 to 30 s, and overlaps from 0 to 120 s, every spoken word outside a noted stretch
+  appears exactly once and in order, every label belongs to one person, and no planned chunk takes more than
+  17 requests.
 - Replay, a probe and not part of the suite (`probes/replay-recovery.mjs`): the recorded SBC045 responses
   through `recoverChunk` with a fake that answers each request from the record cut at the same offsets, scored
   against the reference before and after. The records are CC BY-ND and stay private; the numbers are in

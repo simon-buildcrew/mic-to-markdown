@@ -20,9 +20,9 @@ export interface ChunkWords {
   chunk: Chunk;
   words: Word[];
   /**
-   * Speakers that may be the same person as another speaker of this chunk, because the chunk was transcribed
-   * in several requests and no vote tied them together. Elimination never links them: it assumes each of a
-   * chunk's speakers is a different person.
+   * Speakers that may be the same person as another speaker of this chunk: the chunk was transcribed in
+   * several requests, and no link tied these to the others. Elimination assumes that each of a chunk's speakers
+   * is a different person, so it never runs between a chunk that lists any and its neighbour.
    */
   mayRepeat?: string[];
 }
@@ -69,7 +69,7 @@ function overlapOf(a: Chunk, b: Chunk): { from: number; to: number } | null {
   return b.startSec < to ? { from: b.startSec, to } : null;
 }
 
-const firstAppearance = (words: Word[]) => [...new Set(words.map((w) => w.speaker))];
+export const firstAppearance = (words: Word[]) => [...new Set(words.map((w) => w.speaker))];
 
 /** A word on a clock shared by the two lists being linked. */
 export interface TimedWord {
@@ -164,8 +164,8 @@ export function linkSpeakers(
         c.words
           .map((w) => ({ speaker: w.speaker, text: w.text, at: c.chunk.startSec + w.startSec }))
           .filter((w) => w.at >= ov.from && w.at < ov.to);
-      const distinct = (c: ChunkWords) => firstAppearance(c.words).filter((s) => !c.mayRepeat?.includes(s));
-      const pairs = linkPair(shared(prev), shared(cur), distinct(prev), distinct(cur), policy, { minVotes });
+      const pairPolicy = prev.mayRepeat?.length || cur.mayRepeat?.length ? 'cautious' : policy;
+      const pairs = linkPair(shared(prev), shared(cur), firstAppearance(prev.words), firstAppearance(cur.words), pairPolicy, { minVotes });
       for (const l of pairs) {
         const label = labels[i - 1]![l.to]!;
         map[l.speaker] = label;

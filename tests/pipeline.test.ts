@@ -271,9 +271,63 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
 
   it('links a speaker that a further request could not tie to the chunk only by a vote', async () => {
     // Refusals near 213 s cut chunks 1 and 2 into pieces with gaps between them, so each chunk keeps speakers
-    // that may be a person it already has. Linking such leftovers by elimination put two people under S1.
+    // that may be a person it already has. Elimination between such leftovers would pair one chunk's id for B
+    // with the other's for A.
     const set = { ...SET, chunkOverlapSec: 113 };
     const c = conversation(set, { refusedSecs: [213] });
+    await transcribeSession(sessionOf([400, 400]), set, c.deps, { policy: 'generous', model: 'm' });
+    expectOnePersonPerLabel(readTranscript(c.transcript()).words);
+  });
+
+  it('notes a stretch whose second request Gemini fails, and still writes the transcript', async () => {
+    // The full request for the chunk at 240 s leaves out 330-540 s; sending that stretch again gets 503.
+    const t = await run({
+      drop: (r) => (isFullChunk(r) && r.startSec === 240 ? [330, 540] : undefined),
+      fail: (r) => (!isFullChunk(r) && r.startSec >= 240 && r.startSec + r.durationSec <= 540 ? 503 : undefined),
+    });
+    expect(t.notes).toHaveLength(1);
+    expect(t.notes[0]!.text).toMatch(/Gemini did not answer for the next \d+ s \(HTTP 503\)/);
+    // The note covers the stretch without words, not the words around it that the first request kept.
+    expect(t.notes[0]!.fromSec).toBeGreaterThanOrEqual(328);
+    expect(t.notes[0]!.toSec).toBeLessThanOrEqual(542);
+    expect(t.words.map((w) => w.sec)).toEqual([...spoken(0, 330), ...spoken(480, 800)]);
+  });
+
+  it('stops at 16 extra requests for a chunk Gemini refuses throughout, and notes what is left', async () => {
+    // Every second up to 240 s is refused: the first chunk and every piece of it, but not the chunk at 240 s.
+    const t = await run({ refusedSecs: Array.from({ length: 240 }, (_, i) => i) });
+    const first = t.requests.filter((r) => r.startSec + r.durationSec <= 300 && r.startSec < 240);
+    expect(first).toHaveLength(17);
+    expect(t.notes.every((n) => /Gemini refused/.test(n.text))).toBe(true);
+    expect(t.notes[0]!.fromSec).toBe(0);
+    expect(t.words.map((w) => w.sec)).toEqual(spoken(240, 800));
+  });
+
+  it('gives one refused stretch one note, although the halves that cover it overlap', async () => {
+    const t = await run({ refusedSecs: Array.from({ length: 240 }, (_, i) => i) });
+    expect(t.notes).toHaveLength(1);
+    expect(t.notes[0]!.toSec).toBeGreaterThanOrEqual(239);
+  });
+
+  // Two cases the property test found. Each refused spot sits near the end of the session, so the last chunk
+  // is cut into pieces whose speakers are not all tied together.
+  it.each([
+    {
+      // Pieces with untied speakers on both sides: elimination would pair a leftover id for person B with a
+      // fresh id for person A, because the id B also has under another name was taken by a vote.
+      name: 'speakers that may repeat a person on either side',
+      overlapSec: 69,
+      faults: { refusedSecs: [768] },
+    },
+    {
+      // A pause over the few seconds two halves share: with no vote there, elimination pairs whoever is left.
+      name: 'halves that share only a pause',
+      overlapSec: 104,
+      faults: { refusedSecs: [759], pauses: [[769, 799]] as [number, number][] },
+    },
+  ])('never links by elimination across $name', async ({ overlapSec, faults }) => {
+    const set = { ...SET, chunkOverlapSec: overlapSec };
+    const c = conversation(set, faults);
     await transcribeSession(sessionOf([400, 400]), set, c.deps, { policy: 'generous', model: 'm' });
     expectOnePersonPerLabel(readTranscript(c.transcript()).words);
   });
