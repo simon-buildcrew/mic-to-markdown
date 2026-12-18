@@ -99,7 +99,10 @@ export function linkSpeakers(chunks: ChunkWords[], policy: LinkPolicy): { labels
       }
 
       if (policy === 'generous') {
-        const leftHere = firstAppearance(cur.words).filter((s) => !map[s]);
+        // A speaker whose overlap words matched a label that a stronger match took is still that label's
+        // person, Gemini having split them in two, so it never pairs with someone else by elimination.
+        const voted = new Set(candidates.map((c) => c.speaker));
+        const leftHere = firstAppearance(cur.words).filter((s) => !map[s] && !voted.has(s));
         const leftBefore = [...new Set(Object.values(labels[i - 1]!))].filter((l) => !used.has(l));
         if (leftHere.length === 1 && leftBefore.length === 1) {
           map[leftHere[0]!] = leftBefore[0]!;

@@ -85,6 +85,18 @@ describe('linkSpeakers', () => {
     expect(new Set(Object.values(labels)).size).toBe(2);
   });
 
+  it('does not hand a speaker whose overlap words matched a taken label to someone else by elimination', () => {
+    // A: spk_1 talks in the overlap, spk_2 only early on. B: Gemini split A's spk_1 into two speakers, and A's
+    // spk_2 is absent. Both B speakers match A's spk_1; spk_1 of B wins the label, and spk_2 of B is still
+    // that same person, so pairing it with A's spk_2 would put two people under one label.
+    const a = { chunk: A, words: [...say('spk_1', 72, 'a b c d e f'), ...say('spk_2', 10, 'hallo welt')] };
+    const b = { chunk: B, words: [...say('spk_1', 2, 'a b c'), ...say('spk_2', 5, 'd e f')] };
+    const { labels, links } = linkSpeakers([a, b], 'generous');
+    expect(labels[0]).toEqual({ spk_1: 'S1', spk_2: 'S2' });
+    expect(labels[1]!.spk_2).not.toBe('S2');
+    expect(links.filter((l) => l.via === 'elimination')).toEqual([]);
+  });
+
   it('does not link on a single matching word', () => {
     const a = { chunk: A, words: say('spk_1', 72, 'ja') };
     const b = { chunk: B, words: say('spk_1', 2, 'ja') };
