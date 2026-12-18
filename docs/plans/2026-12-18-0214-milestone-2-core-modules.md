@@ -180,14 +180,19 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
   next need not be the same person.
   - Both chunks transcribe the overlap. Words that the two chunks place at the same time vote: chunk `k+1`'s
     speaker gets chunk `k`'s label when most of its overlap words fall on that label.
-  - Simon ranks one person under two labels as the worse error, so linking is generous: after the vote, when
-    exactly one speaker on each side is still unlinked, the two are linked too.
+  - Two policies, chosen by setting:
+    - **cautious:** only the vote links, and only when a clear majority of the overlap words agree;
+    - **generous:** after the vote, when exactly one speaker on each side is still unlinked, the two are linked
+      too.
+  - Which one becomes the default is Simon's call after the measurement below (Simon, 2026-12-18). His two
+    answers pointed both ways: an LLM must never take two people for one, and one person split across two
+    labels is the worse error.
   - A speaker who stays unlinked gets a new label, never one already in use.
   - Labels in the transcript are `S1`, `S2`, … for the session; the front matter lists how each label was
     linked, so a reader can see which links rest on a vote and which on elimination.
   - Measured before it ships, on AMI EN2002a, whose reference says who speaks when: how often one person is
-    split across labels, and how often two people share one, at an overlap of 8 s and of 30 s (the schema's
-    maximum).
+    split across labels, and how often two people share one, for both policies at an overlap of 8 s and of
+    30 s (the schema's maximum).
 - `postProcess(chunkTranscripts, glossary, model, fetchFn, signal)`: off by default. It receives the chunk
   transcripts with their overlaps still in and marked, because the spec has it align speakers through the
   overlap. One text-only `generateContent` call with the spec's three instructions. Its result is rejected,
@@ -268,6 +273,7 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 
 ## Open for Simon
 
+- The default speaker-linking policy, cautious or generous, once probe 4 has measured both.
 - If probe 3 shows `custom_vocabulary` works together with diarization: should the glossary go into every
   transcription request? It would change the raw transcript, which the spec keeps unmodified on purpose.
 
