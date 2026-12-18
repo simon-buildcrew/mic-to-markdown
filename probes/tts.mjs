@@ -21,7 +21,22 @@ mkdirSync(out, { recursive: true });
 const dialogue = JSON.parse(readFileSync(new URL('./dialogue-de-en.json', import.meta.url), 'utf8'));
 const key = execFileSync('security', ['find-generic-password', '-s', 'mic-to-markdown-gemini-probe', '-w'], { encoding: 'utf8' }).trim();
 
+// The free tier allows 3 TTS requests per minute; a 429 is waited out this many times before the run fails.
+const MAX_429_WAITS = 6;
+const WAIT_429_MS = 25_000;
+
 async function speak(text, voiceName) {
+  for (let waits = 0; ; waits++) {
+    try {
+      return await speakOnce(text, voiceName);
+    } catch (e) {
+      if (!(e instanceof Error) || !e.message.startsWith('TTS 429') || waits >= MAX_429_WAITS) throw e;
+      await new Promise((r) => setTimeout(r, WAIT_429_MS));
+    }
+  }
+}
+
+async function speakOnce(text, voiceName) {
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': key },
@@ -34,8 +49,31 @@ async function speak(text, voiceName) {
   if (!res.ok) throw new Error(`TTS ${res.status}: ${body.slice(0, 500)}`);
   const part = JSON.parse(body).candidates?.[0]?.content?.parts?.find((p) => p.inlineData);
   if (!part) throw new Error(`TTS response without audio: ${body.slice(0, 500)}`);
-  if (!/rate=24000/.test(part.inlineData.mimeType ?? '')) throw new Error(`unexpected audio format ${part.inlineData.mimeType}`);
-  return Buffer.from(part.inlineData.data, 'base64');
+  const bytes = Buffer.from(part.inlineData.data, 'base64');
+  const mime = part.inlineData.mimeType ?? '';
+  if (/rate=24000/.test(mime)) return bytes;
+  // gemini-3.8-flash-tts answers with a whole WAV file; the PCM samples are its data chunk.
+  if (mime === 'audio/wav') return wavSamples(bytes);
+  throw new Error(`unexpected audio format ${mime}`);
+}
+
+/** The data chunk of a 24 kHz, 16-bit, mono WAV file; any other format throws. */
+function wavSamples(wav) {
+  if (wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') throw new Error('TTS audio is not a WAV file');
+  let fmt;
+  for (let at = 12; at + 8 <= wav.length; ) {
+    const id = wav.toString('ascii', at, at + 4);
+    const size = wav.readUInt32LE(at + 4);
+    if (id === 'fmt ') fmt = { format: wav.readUInt16LE(at + 8), channels: wav.readUInt16LE(at + 10), rate: wav.readUInt32LE(at + 12), bits: wav.readUInt16LE(at + 22) };
+    if (id === 'data') {
+      if (!fmt || fmt.format !== 1 || fmt.channels !== 1 || fmt.rate !== RATE || fmt.bits !== 16) throw new Error(`unexpected TTS WAV format ${JSON.stringify(fmt)}`);
+      // Some encoders write 0 or 0xFFFFFFFF as the size of a streamed data chunk; the samples then run to the end.
+      const end = size === 0 || size === 0xffffffff ? wav.length : Math.min(wav.length, at + 8 + size);
+      return wav.subarray(at + 8, end);
+    }
+    at += 8 + size + (size % 2);
+  }
+  throw new Error('TTS WAV has no data chunk');
 }
 
 const pause = Buffer.alloc(Math.round(PAUSE_SEC * RATE) * 2);

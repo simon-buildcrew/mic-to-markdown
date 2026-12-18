@@ -27,7 +27,9 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 ## What the plan rests on
 
 - `gemini-transcribe-1` accepts at most 15 minutes per request with diarization; longer requests fail quietly
-  (claims check, point 2). So no request may exceed 840 s of audio.
+  (claims check, point 2). So no request may exceed 840 s of audio. Measured on AMI EN2002a
+  (`docs/probes/2026-12-18-probes.md`): 16 minutes still scored a 3.7% speaker error. The whole 35.7-minute
+  meeting completed without any error flag, at a 22.3% speaker error.
 - The Developer API answers browser requests with CORS headers and accepts inline base64 audio up to 20 MB per
   request (claims check, point 1). A 14-minute 64 kbit/s MP3 is about 6.7 MB, about 9 MB as base64.
 - The response carries word-level timestamps when `timestamp_granularities: ["word"]` is requested (claims
@@ -302,6 +304,8 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
   3. `custom_vocabulary` together with diarization: accepted or rejected.
   4. Speaker linking on all of AMI EN2002a, in chunks with 8 s and with 30 s overlap: split and merged
      speakers against the reference. About $0.25 per overlap setting.
+- Results: `docs/probes/2026-12-18-probes.md`. Probes 1 to 4 ran on 2026-12-18 on the free tier. The TTS
+  dialogue stopped at 7 of 31 turns, at the free tier's limit of 10 TTS requests per day.
 - Probe scripts live in `probes/`, are not part of the test suite, and record their results in
   `docs/probes/`. Audio is not committed; the result notes say where it came from and how to fetch it again.
 
