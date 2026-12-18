@@ -32,14 +32,26 @@ export function parseAmiWords(xml: string, speaker: string): RefWord[] {
   return out;
 }
 
-/** The true person behind a word at session time `startSec`, or undefined when no reference word matches. */
-function truthOf(index: Map<string, RefWord[]>, text: string, startSec: number): string | undefined {
-  let best: RefWord | undefined;
-  for (const r of index.get(norm(text)) ?? []) {
-    const d = Math.abs(r.startSec - startSec);
-    if (d <= MATCH_SEC && (!best || d < Math.abs(best.startSec - startSec))) best = r;
-  }
-  return best?.speaker;
+/** The true person who said a word with this text at session time `startSec`, or undefined when unknown. */
+export type Truth = (text: string, startSec: number) => string | undefined;
+
+/** Truth from timed reference words: the nearest word with the same text within MATCH_SEC. */
+export function wordTruth(ref: RefWord[]): Truth {
+  const index = new Map<string, RefWord[]>();
+  for (const r of ref) index.set(norm(r.text), [...(index.get(norm(r.text)) ?? []), r]);
+  return (text, startSec) => {
+    let best: RefWord | undefined;
+    for (const r of index.get(norm(text)) ?? []) {
+      const d = Math.abs(r.startSec - startSec);
+      if (d <= MATCH_SEC && (!best || d < Math.abs(best.startSec - startSec))) best = r;
+    }
+    return best?.speaker;
+  };
+}
+
+/** Truth from turns that never overlap, as in synthetic speech: the turn a word starts in. */
+export function turnTruth(turns: { speaker: string; startSec: number; endSec: number }[]): Truth {
+  return (_text, startSec) => turns.find((t) => startSec >= t.startSec && startSec <= t.endSec)?.speaker;
 }
 
 function majority(votes: (string | undefined)[]): string | undefined {
@@ -50,14 +62,11 @@ function majority(votes: (string | undefined)[]): string | undefined {
   return best;
 }
 
-export function scoreLinking(chunks: ChunkWords[], ref: RefWord[], policy: LinkPolicy) {
-  const index = new Map<string, RefWord[]>();
-  for (const r of ref) index.set(norm(r.text), [...(index.get(norm(r.text)) ?? []), r]);
-
+export function scoreLinking(chunks: ChunkWords[], truthOf: Truth, policy: LinkPolicy) {
   // The true person of each chunk speaker, by majority over all of that speaker's words in the chunk.
   const personOf = chunks.map(({ chunk, words }) => {
     const votes = new Map<string, (string | undefined)[]>();
-    for (const w of words) votes.set(w.speaker, [...(votes.get(w.speaker) ?? []), truthOf(index, w.text, toWall(chunk, w.startSec))]);
+    for (const w of words) votes.set(w.speaker, [...(votes.get(w.speaker) ?? []), truthOf(w.text, toWall(chunk, w.startSec))]);
     return new Map([...votes].map(([s, v]) => [s, majority(v)]));
   });
 
@@ -80,7 +89,7 @@ export function scoreLinking(chunks: ChunkWords[], ref: RefWord[], policy: LinkP
   const kept = keptWords(chunks).map(({ chunkIndex, word }) => ({
     label: labels[chunkIndex]![word.speaker]!,
     chunkPerson: personOf[chunkIndex]!.get(word.speaker),
-    truth: truthOf(index, word.text, toWall(chunks[chunkIndex]!.chunk, word.startSec)),
+    truth: truthOf(word.text, toWall(chunks[chunkIndex]!.chunk, word.startSec)),
   }));
   const matched = kept.filter((k) => k.truth !== undefined);
 

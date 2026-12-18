@@ -2,7 +2,7 @@
 // It decides which policy Simon is shown as better, so it is tested like product code.
 
 import { describe, expect, it } from 'vitest';
-import { parseAmiWords, scoreLinking, type RefWord } from '../probes/score';
+import { parseAmiWords, scoreLinking, turnTruth, wordTruth, type RefWord } from '../probes/score';
 import type { ChunkWords } from '../src/core/transcript';
 import type { Chunk } from '../src/core/wavHeader';
 
@@ -52,7 +52,7 @@ describe('scoreLinking', () => {
 
   it('counts no errors when Gemini renumbers the speakers and the overlap links them right', () => {
     const chunks = [heard(c0, ref, { A: 'spk:0', B: 'spk:1' }), heard(c1, ref, { A: 'spk:1', B: 'spk:0' })];
-    const s = scoreLinking(chunks, ref, 'cautious');
+    const s = scoreLinking(chunks, wordTruth(ref), 'cautious');
     expect(s.wrongLinks).toBe(0);
     expect(s.splitPersons).toBe(0);
     expect(s.wordErrorRate).toBe(0);
@@ -64,7 +64,7 @@ describe('scoreLinking', () => {
     const swapped = heard(c1, ref, { A: 'spk:0', B: 'spk:1' });
     swapped.words = swapped.words.map((w) => (w.startSec + 52 < 60 ? { ...w, speaker: w.speaker === 'spk:0' ? 'spk:1' : 'spk:0' } : w));
     const chunks = [heard(c0, ref, { A: 'spk:0', B: 'spk:1' }), swapped];
-    const s = scoreLinking(chunks, ref, 'cautious');
+    const s = scoreLinking(chunks, wordTruth(ref), 'cautious');
     expect(s.wrongLinks).toBe(2);
     expect(s.wordErrorRate).toBeGreaterThan(0.4);
     // The words outside the overlap are right within each chunk, so a perfect per-chunk mapping gets them.
@@ -75,9 +75,27 @@ describe('scoreLinking', () => {
     // B is silent in the overlap (52-60 s), so only elimination can link B across the chunks.
     const refGap = [...said('A', range(1, 112, 2)), ...said('B', range(0, 50, 2)), ...said('B', range(62, 112, 2))];
     const chunks = [heard(c0, refGap, { A: 'spk:0', B: 'spk:1' }), heard(c1, refGap, { A: 'spk:1', B: 'spk:0' })];
-    expect(scoreLinking(chunks, refGap, 'cautious').splitPersons).toBe(1);
-    const generous = scoreLinking(chunks, refGap, 'generous');
+    expect(scoreLinking(chunks, wordTruth(refGap), 'cautious').splitPersons).toBe(1);
+    const generous = scoreLinking(chunks, wordTruth(refGap), 'generous');
     expect(generous.splitPersons).toBe(0);
     expect(generous.wrongLinks).toBe(0);
+  });
+});
+
+describe('turnTruth', () => {
+  const truth = turnTruth([
+    { speaker: 'anna', startSec: 0, endSec: 4.2 },
+    { speaker: 'ben', startSec: 4.9, endSec: 9 },
+  ]);
+
+  it('gives the speaker whose turn contains the word, whatever the word says', () => {
+    expect(truth('anything', 0)).toBe('anna');
+    expect(truth('x', 4.1)).toBe('anna');
+    expect(truth('x', 5)).toBe('ben');
+  });
+
+  it('gives no one for a word in a pause or after the last turn', () => {
+    expect(truth('x', 4.5)).toBeUndefined();
+    expect(truth('x', 9.5)).toBeUndefined();
   });
 });
