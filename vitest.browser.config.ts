@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config';
 // ffmpeg.wasm 0.12 runs only in browsers, so its tests run in headless Chromium: `pnpm test:browser`.
 // The deploy workflow runs only `pnpm test`, so these never block a deploy.
 export default defineConfig({
-  optimizeDeps: { exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'] },
+  optimizeDeps: { exclude: ['@ffmpeg/ffmpeg'] },
   test: {
     include: ['tests/browser/**/*.test.ts'],
     browser: {

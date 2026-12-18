@@ -62,6 +62,9 @@ export class ChunkEncoder {
         }
       }
     } catch (e) {
+      // A failed run can leave its mount or directory in the core's file system, where it would fail every
+      // later chunk; the next encode loads a fresh core instead.
+      this.terminate();
       if (signal?.aborted) throw signal.reason;
       throw e;
     } finally {

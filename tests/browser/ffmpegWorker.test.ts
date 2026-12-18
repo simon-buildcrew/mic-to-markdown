@@ -117,4 +117,32 @@ describe('ChunkEncoder in Chromium', () => {
     encoder.terminate();
     expect(mp3.byteLength).toBeGreaterThan(440_000);
   }, 120_000);
+
+  // The core's file system is private to the encoder; these tests reach into it to plant what a failed run
+  // can leave behind, since no public call produces that state on purpose.
+  const coreOf = (e: ChunkEncoder) => (e as unknown as { ff: FFmpeg }).ff;
+
+  // ffmpeg.wasm overwrites an existing output file even without -y; this keeps that true for the command.
+  it('overwrites an MP3 that an earlier failed run left in the core', async () => {
+    const encoder = new ChunkEncoder({ coreURL, wasmURL });
+    await encoder.encode(testWav());
+    await coreOf(encoder).writeFile('/out.mp3', new Uint8Array([1, 2, 3]));
+    const mp3 = await encoder.encode(testWav());
+    encoder.terminate();
+    expect(mp3.byteLength).toBeGreaterThan(440_000);
+  }, 120_000);
+
+  it('starts a fresh core after a failure, so one failed chunk does not fail every later one', async () => {
+    const encoder = new ChunkEncoder({ coreURL, wasmURL });
+    await encoder.encode(testWav());
+    await coreOf(encoder).createDir('/in');
+    const failed = await encoder.encode(testWav()).then(
+      () => 'finished',
+      (e: unknown) => String(e),
+    );
+    expect(failed).not.toBe('finished');
+    const mp3 = await encoder.encode(testWav());
+    encoder.terminate();
+    expect(mp3.byteLength).toBeGreaterThan(440_000);
+  }, 120_000);
 });

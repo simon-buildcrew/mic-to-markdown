@@ -10,7 +10,7 @@ const env = process.env;
 const audio = env.PROBE_AUDIO ?? '';
 
 export default defineConfig({
-  optimizeDeps: { exclude: ['@ffmpeg/ffmpeg', '@ffmpeg/util'] },
+  optimizeDeps: { exclude: ['@ffmpeg/ffmpeg'] },
   server: { fs: { allow: ['..', ...[audio && dirname(audio), env.PROBE_OUT].filter((d): d is string => !!d)] } },
   define: {
     __PROBE__: JSON.stringify({
