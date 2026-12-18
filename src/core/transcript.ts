@@ -19,6 +19,12 @@ export interface Word {
 export interface ChunkWords {
   chunk: Chunk;
   words: Word[];
+  /**
+   * Speakers that may be the same person as another speaker of this chunk, because the chunk was transcribed
+   * in several requests and no vote tied them together. Elimination never links them: it assumes each of a
+   * chunk's speakers is a different person.
+   */
+  mayRepeat?: string[];
 }
 
 /**
@@ -52,6 +58,9 @@ const MATCH_TOLERANCE_SEC = 0.75;
 const MIN_VOTES = 2;
 
 const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+
+/** Whether two words, timed on one clock, are the same word heard twice. */
+export const sameWord = (a: Word, b: Word) => norm(a.text) === norm(b.text) && Math.abs(a.startSec - b.startSec) <= MATCH_TOLERANCE_SEC;
 
 /** The overlap between chunk `a` and the next chunk `b` of the same run, in run-audio seconds, or null. */
 function overlapOf(a: Chunk, b: Chunk): { from: number; to: number } | null {
@@ -155,7 +164,8 @@ export function linkSpeakers(
         c.words
           .map((w) => ({ speaker: w.speaker, text: w.text, at: c.chunk.startSec + w.startSec }))
           .filter((w) => w.at >= ov.from && w.at < ov.to);
-      const pairs = linkPair(shared(prev), shared(cur), firstAppearance(prev.words), firstAppearance(cur.words), policy, { minVotes });
+      const distinct = (c: ChunkWords) => firstAppearance(c.words).filter((s) => !c.mayRepeat?.includes(s));
+      const pairs = linkPair(shared(prev), shared(cur), distinct(prev), distinct(cur), policy, { minVotes });
       for (const l of pairs) {
         const label = labels[i - 1]![l.to]!;
         map[l.speaker] = label;

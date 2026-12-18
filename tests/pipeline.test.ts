@@ -5,6 +5,7 @@ import { serializeState, type StateStore } from '../src/core/stateStore';
 import type { State } from '../src/core/types';
 import { buildWav } from './fixtures/wav';
 import { parseWavHeader, type Chunk } from '../src/core/wavHeader';
+import { conversation, personAt, readTranscript, sessionOf, type ConversationFaults } from './fixtures/conversation';
 
 const SETTINGS = { chunkDurationSec: 60, chunkOverlapSec: 8, sessionGapSec: 10, minFreeHours: 24, postProcessingEnabled: false, glossary: [] };
 const start = new Date(2026, 11, 11, 9, 0, 0).getTime();
@@ -126,20 +127,23 @@ describe('transcribeSession', () => {
     expect(f.getState().files['a_orig.wav']!.status).toBe('pending');
   });
 
-  it('adds a note where a chunk falls silent more than 60 s before its end', async () => {
+  it('notes a chunk that has no words over its whole length', async () => {
     const f = fakes({ silentFrom: 0 });
     const long = { ...SETTINGS, chunkDurationSec: 120 };
     await transcribeSession(session(), long, f.deps, { policy: 'cautious', model: 'm' });
-    expect([...f.written.values()][0]).toMatch(/> Note \[00:00:00\]: chunk 1 has no words/);
+    expect([...f.written.values()][0]).toMatch(/> Note \[00:00:00\]: chunk 1 has no words for the next 120 s/);
   });
 });
 
 describe('transcribeSession coverage notes', () => {
-  it('notes where a chunk with words falls silent more than 60 s before its end', async () => {
+  it('notes what stays silent at the end of a chunk after that stretch was sent again', async () => {
+    // Every request hears only its first 30 s. Chunk 1 (0-120 s) ends with w28 at 28.5 s; the stretch sent
+    // again starts one overlap (8 s) earlier, at 20.5 s, and hears up to w50, which ends at 50.5 s.
     const f = fakes({ silentFrom: 30 });
     await transcribeSession(session(), { ...SETTINGS, chunkDurationSec: 120 }, f.deps, { policy: 'cautious', model: 'm' });
-    // Chunk 1 is 120 s long and its last word, w28, ends at 28.5 s: 91.5 s of silence.
-    expect([...f.written.values()][0]).toMatch(/> Note \[00:00:28\]: chunk 1 has no words in its last 92 s/);
+    const text = [...f.written.values()][0]!;
+    expect(text).toMatch(/w48 w50/);
+    expect(text).toMatch(/> Note \[00:00:50\]: no words for the next 70 s, also when sent again/);
   });
 });
 
@@ -182,5 +186,102 @@ describe('workspaceWriter', () => {
     const dir = new FakeDir({ 'x_transkript.md': '' });
     await workspaceWriter(dir)('x_transkript.md', 'new');
     expect(dir.files.get('x_transkript.md')).toBe('new');
+  });
+});
+
+describe('transcribeSession recovers speech Gemini dropped or refused', () => {
+  // 800 s of conversation in 300 s chunks with the default 60 s overlap: chunks at 0, 240, 480 and 720 s.
+  const SET = { ...SETTINGS, chunkDurationSec: 300, chunkOverlapSec: 60 };
+  const run = async (faults: ConversationFaults) => {
+    const c = conversation(SET, faults);
+    await transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm' });
+    return { ...c, ...readTranscript(c.transcript()) };
+  };
+  const spoken = (from: number, to: number) => Array.from({ length: (to - from) / 2 }, (_, i) => from + 2 * i);
+  const isFullChunk = (r: { durationSec: number }) => r.durationSec === 300;
+
+  /** Every label belongs to one person: no wrong link. */
+  const expectOnePersonPerLabel = (words: { sec: number; label: string }[]) => {
+    const persons = new Map<string, Set<string>>();
+    for (const w of words) persons.set(w.label, (persons.get(w.label) ?? new Set()).add(personAt(w.sec)));
+    for (const [label, p] of persons) expect([label, [...p]]).toEqual([label, [expect.any(String)]]);
+  };
+
+  it('halves a refused chunk until the missing stretch is small, and keeps every other word once', async () => {
+    const t = await run({ refusedSecs: [437] });
+    expect(t.notes).toHaveLength(1);
+    expect(t.notes[0]!.text).toMatch(/Gemini refused/);
+    expect(t.notes[0]!.toSec - t.notes[0]!.fromSec).toBeLessThanOrEqual(30);
+    expect(t.notes[0]!.fromSec).toBeLessThanOrEqual(437);
+    expect(t.notes[0]!.toSec).toBeGreaterThanOrEqual(437);
+    const secs = t.words.map((w) => w.sec);
+    expect(secs).toEqual([...new Set(secs)].sort((a, b) => a - b));
+    const outside = spoken(0, 800).filter((s) => s < t.notes[0]!.fromSec - 1 || s > t.notes[0]!.toSec + 1);
+    expect(secs).toEqual(expect.arrayContaining(outside));
+    expectOnePersonPerLabel(t.words);
+    // The file the refused stretch lies in keeps a note, so the cleanup asks before deleting it.
+    expect(t.state().files['f1_orig.wav']!.errorMessage).toMatch(/Gemini refused/);
+  });
+
+  it('sends a stretch Gemini left out again on its own, and fills it in without a note', async () => {
+    // The request for the chunk at 240 s stops hearing words after 330 s; any shorter request hears them.
+    const t = await run({ drop: (r) => (isFullChunk(r) && r.startSec === 240 ? [330, 540] : undefined) });
+    expect(t.notes).toEqual([]);
+    expect(t.words.map((w) => w.sec)).toEqual(spoken(0, 800));
+    expect(t.requests).toHaveLength(5);
+    expectOnePersonPerLabel(t.words);
+    expect(new Set(t.words.map((w) => w.label)).size).toBe(2);
+  });
+
+  it('notes a stretch that stays empty when sent again, and keeps the next chunk whole', async () => {
+    const t = await run({ drop: () => [330, 470] });
+    expect(t.notes).toHaveLength(1);
+    expect(t.notes[0]!.text).toMatch(/no words for the next \d+ s, also when sent again/);
+    expect(t.notes[0]!.fromSec).toBeLessThanOrEqual(330);
+    expect(t.notes[0]!.toSec).toBeGreaterThanOrEqual(468);
+    expect(t.words.map((w) => w.sec)).toEqual([...spoken(0, 330), ...spoken(470, 800)]);
+    expect(t.requests).toHaveLength(5);
+  });
+
+  it('sends nothing more for a chunk that has no words at all', async () => {
+    // The meeting ends at 470 s: the chunk at 480 s and the last one hear nothing.
+    const t = await run({ drop: () => [470, 800] });
+    // One extra request, for the end of the chunk at 240 s; none for the two silent chunks.
+    expect(t.requests.filter((r) => !isFullChunk(r) && r.startSec + r.durationSec !== 800)).toHaveLength(1);
+    expect(t.requests.filter((r) => r.startSec >= 480)).toEqual([{ startSec: 480, durationSec: 300 }, { startSec: 720, durationSec: 80 }]);
+  });
+
+  it('fills a stretch that starts just after the chunk does', async () => {
+    const t = await run({ drop: (r) => (isFullChunk(r) && r.startSec === 240 ? [250, 330] : undefined) });
+    expect(t.notes).toEqual([]);
+    expect(t.words.map((w) => w.sec)).toEqual(spoken(0, 800));
+    expectOnePersonPerLabel(t.words);
+  });
+
+  it('fills a stretch without repeating the word after it, when chunks do not overlap', async () => {
+    // With no overlap the second request hears no word the first one heard, so nothing aligns the two clocks:
+    // the first word after the stretch, w670, can fall inside the stretch on the second request's clock.
+    const set = { ...SET, chunkOverlapSec: 0 };
+    const c = conversation(set, { drop: (r) => (r.startSec === 600 && r.durationSec === 200 ? [600, 670] : undefined) });
+    await transcribeSession(sessionOf([400, 400]), set, c.deps, { policy: 'generous', model: 'm' });
+    const t = readTranscript(c.transcript());
+    expect(c.requests.map((r) => r.startSec)).toEqual([0, 300, 600, 600]);
+    expect(t.words.map((w) => w.sec)).toEqual(spoken(0, 800));
+  });
+
+  it('links a speaker that a further request could not tie to the chunk only by a vote', async () => {
+    // Refusals near 213 s cut chunks 1 and 2 into pieces with gaps between them, so each chunk keeps speakers
+    // that may be a person it already has. Linking such leftovers by elimination put two people under S1.
+    const set = { ...SET, chunkOverlapSec: 113 };
+    const c = conversation(set, { refusedSecs: [213] });
+    await transcribeSession(sessionOf([400, 400]), set, c.deps, { policy: 'generous', model: 'm' });
+    expectOnePersonPerLabel(readTranscript(c.transcript()).words);
+  });
+
+  it('fills a stretch that ends just before the chunk does', async () => {
+    const t = await run({ drop: (r) => (isFullChunk(r) && r.startSec === 240 ? [460, 536] : undefined) });
+    expect(t.notes).toEqual([]);
+    expect(t.words.map((w) => w.sec)).toEqual(spoken(0, 800));
+    expectOnePersonPerLabel(t.words);
   });
 });

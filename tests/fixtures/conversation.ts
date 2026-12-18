@@ -1,0 +1,93 @@
+// A fake transcriber for a recorded two-person conversation, with the two ways gemini-transcribe-1 was seen to
+// lose speech: refusing a request, and answering one with a stretch of words missing.
+//
+// The conversation: person A speaks for 20 s, then person B for 20 s, and so on, one word every 2 s of session
+// audio, the word `w<second>`. Like Gemini, every request numbers its speakers anew and times its words with a
+// small offset of its own.
+
+import { GeminiError } from '../../src/core/geminiClient';
+import type { PipelineDeps, SessionInput } from '../../src/core/pipeline';
+import { serializeState, type StateStore } from '../../src/core/stateStore';
+import type { Word } from '../../src/core/transcript';
+import type { Settings, State } from '../../src/core/types';
+import type { Chunk } from '../../src/core/wavHeader';
+import { parseWavHeader } from '../../src/core/wavHeader';
+import { buildWav } from './wav';
+
+export const personAt = (audioSec: number) => (Math.floor(audioSec / 20) % 2 === 0 ? 'A' : 'B');
+
+/** A session of back-to-back files at 10 Hz, so wall-clock time equals audio time. */
+export function sessionOf(fileSecs: number[]): SessionInput {
+  const start = new Date(2026, 11, 11, 9, 0, 0).getTime();
+  let at = 0;
+  const files = fileSecs.map((sec, i) => {
+    const bytes = buildWav({ sampleRate: 10, frames: sec * 10 });
+    const f = { name: `f${i}_orig.wav`, blob: new Blob([bytes]), header: parseWavHeader(bytes.buffer, bytes.length), startedAtMs: start + at * 1000 };
+    at += sec;
+    return f;
+  });
+  return { id: '2026-12-11_09-00', files };
+}
+
+export interface ConversationFaults {
+  /** Refuse every request whose audio holds one of these session seconds. */
+  refusedSecs?: number[];
+  /** For a request, the stretch of session audio, [from, to), whose words it leaves out. */
+  drop?: (request: { startSec: number; durationSec: number }) => [number, number] | undefined;
+}
+
+export function conversation(settings: Settings, faults: ConversationFaults = {}) {
+  const requests: { startSec: number; durationSec: number }[] = [];
+  const written = new Map<string, string>();
+  let state: State = { schemaVersion: 1, updatedAt: '2026-12-11T00:00:00.000Z', settings, files: {}, sessions: {} };
+  const store: StateStore = {
+    read: async () => structuredClone(state),
+    write: async (s) => {
+      state = JSON.parse(serializeState(s));
+    },
+  };
+  const deps: PipelineDeps = {
+    encode: async () => new Uint8Array([1]),
+    transcribe: async (_mp3, chunk: Chunk) => {
+      const n = requests.length;
+      const end = chunk.startSec + chunk.durationSec;
+      requests.push({ startSec: chunk.startSec, durationSec: chunk.durationSec });
+      if ((faults.refusedSecs ?? []).some((s) => s >= chunk.startSec && s < end)) {
+        throw new GeminiError('Gemini API 400: The model output could not be generated.', 400, 'safety');
+      }
+      const dropped = faults.drop?.({ startSec: chunk.startSec, durationSec: chunk.durationSec });
+      const shift = (n % 3) * 0.1;
+      const words: Word[] = [];
+      for (let audio = Math.ceil(chunk.startSec / 2) * 2; audio < end; audio += 2) {
+        if (dropped && audio >= dropped[0] && audio < dropped[1]) continue;
+        const person = personAt(audio) === 'A' ? 0 : 1;
+        const t = audio - chunk.startSec + shift;
+        words.push({ speaker: `spk:${(person + n) % 2}`, startSec: t, endSec: t + 0.5, text: `w${audio}` });
+      }
+      return words;
+    },
+    writeTranscript: async (fileName, text) => void written.set(fileName, text),
+    store,
+    now: () => new Date('2026-12-12T10:00:00.000Z'),
+  };
+  return { deps, requests, transcript: () => [...written.values()][0]!, state: () => state };
+}
+
+const seconds = (clock: string) => clock.split(':').reduce((n, p) => n * 60 + Number(p), 0);
+
+/** The transcript's words in order, each with its audio second and label, and its notes as stretches. */
+export function readTranscript(text: string) {
+  const words: { sec: number; label: string }[] = [];
+  const notes: { fromSec: number; toSec: number; text: string }[] = [];
+  for (const line of text.split('\n')) {
+    const turn = line.match(/^\*\*\[[\d:]+\] (S\d+):\*\* (.*)$/);
+    if (turn) for (const w of turn[2]!.split(' ')) words.push({ sec: Number(w.slice(1)), label: turn[1]! });
+    const note = line.match(/^> Note \[([\d:]+)\]: (.*)$/);
+    if (note) {
+      const len = note[2]!.match(/the next (\d+) s/);
+      const from = seconds(note[1]!);
+      notes.push({ fromSec: from, toSec: from + (len ? Number(len[1]) : 0), text: note[2]! });
+    }
+  }
+  return { words, notes };
+}
