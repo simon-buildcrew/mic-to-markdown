@@ -8,15 +8,23 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:browser": "vitest run --config vitest.browser.config.ts"
   },
   "devDependencies": {
+    "@vitest/browser": "5.1.2",
+    "@vitest/browser-playwright": "5.1.2",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "fake-indexeddb": "6.2.8",
     "fast-check": "4.11.0",
+    "playwright": "1.65.2",
     "typescript": "7.0.2",
     "vite": "8.4.1",
     "vitest": "5.1.2"
+  },
+  "dependencies": {
+    "@ffmpeg/core": "0.12.10",
+    "@ffmpeg/ffmpeg": "0.12.15"
   }
 }
