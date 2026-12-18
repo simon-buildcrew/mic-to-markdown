@@ -42,6 +42,14 @@ describe('assembleTranscript', () => {
     expect(assembleTranscript([a, b], { policy: 'cautious' }).words.map((w) => w.text)).toEqual(['wir', 'haben', 'den', 'Bericht', 'heute', 'fertig']);
   });
 
+  it('keeps a word at the edge of a short overlap once when one chunk times it just outside the overlap', () => {
+    // The overlap is 472-473 s. Chunk A places "ende" at 472.4 s; chunk B, whose clock runs 0.6 s later, at
+    // 473.0 s, outside the overlap by its own clock.
+    const a: ChunkWords = { chunk: chunk(413, 60), words: [...say('spk_1', 50, 'fast am'), { speaker: 'spk_1', startSec: 59.4, endSec: 59.6, text: 'ende' }] };
+    const b: ChunkWords = { chunk: chunk(472, 2), words: [{ speaker: 'spk_1', startSec: 1.0, endSec: 1.2, text: 'ende' }] };
+    expect(assembleTranscript([a, b], { policy: 'cautious' }).words.map((w) => w.text)).toEqual(['fast', 'am', 'ende']);
+  });
+
   it('maps timestamps through the ranges, so a gap between two files shows as a jump', () => {
     const c: Chunk = {
       ...chunk(0, 40),

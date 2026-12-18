@@ -140,8 +140,12 @@ function cutBetween(prev: ChunkWords, cur: ChunkWords): { keepPrev: (run: number
   const ov = overlapOf(prev.chunk, cur.chunk);
   if (!ov) return null;
   const mid = (ov.from + ov.to) / 2;
+  // A word at the overlap's edge can fall just outside it by one chunk's clock, so the search reaches a match
+  // tolerance beyond both edges.
   const inOverlap = (c: ChunkWords) =>
-    c.words.map((w) => ({ text: norm(w.text), run: c.chunk.startSec + w.startSec })).filter((w) => w.run >= ov.from && w.run < ov.to);
+    c.words
+      .map((w) => ({ text: norm(w.text), run: c.chunk.startSec + w.startSec }))
+      .filter((w) => w.run >= ov.from - MATCH_TOLERANCE_SEC && w.run < ov.to + MATCH_TOLERANCE_SEC);
   const curWords = inOverlap(cur);
   let best: { a: number; b: number; distance: number } | null = null;
   for (const a of inOverlap(prev)) {
