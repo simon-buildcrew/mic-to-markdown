@@ -3,7 +3,7 @@ kind: plan
 date: 2026-12-18
 code_repo: simon-buildcrew/mic-to-markdown
 code_sha: see the commit that last changed this file
-status: modules built and reviewed; live probes pending (Google Cloud login, AMI audio download)
+status: modules built and reviewed; live probes blocked on a Gemini API key (see Probes)
 ---
 
 # Milestone 2: the core modules, test-first
@@ -270,6 +270,13 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 - Key: a Gemini Developer API key in the billed Google Cloud project `buildcrewai-eng-dev-playground`, limited
   to the Gemini API, kept in the macOS keychain and deleted after the probes (Simon, 2026-12-18). A billed
   project keeps Google from using the audio to improve its products.
+  - Blocked as of 2026-12-18: simon@buildcrew.ai holds `aiplatform.endpoints.predict` and
+    `serviceusage.services.use` on that project, but not `apikeys.keys.create` or `serviceusage.services.enable`,
+    and the Gemini API (`generativelanguage.googleapis.com`) is not enabled there. Someone with those rights has
+    to create the key, or grant them.
+  - Vertex AI is no substitute: it answers `gemini-transcribe-1` with 404 ("Publisher Model ... is not found")
+    and its Interactions API with "Model 'gemini-transcribe-1' is not supported", while `gemini-3.8-flash`
+    answers 200 on the same project.
 - Budget: $5 in total (Simon, 2026-12-18). At $0.0032 per minute of audio the four probes cost about $0.60;
   synthesizing the German-English test conversation with Gemini TTS costs well under $1.
 - Audio (Simon, 2026-12-18):
