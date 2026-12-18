@@ -175,6 +175,34 @@ export function planChunks(segments: Segment[], chunkSec: number, overlapSec: nu
   return chunks;
 }
 
+/**
+ * The stretch of a chunk from `fromSec` to `toSec`, both seconds into the chunk, as a chunk of its own: a piece
+ * that can be sent on its own request. Both ends are rounded to whole frames, so `startSec` and the word times
+ * of the piece's transcript are on the frame grid.
+ */
+export function subChunk(chunk: Chunk, fromSec: number, toSec: number): Chunk {
+  const { sampleRate: fps, blockAlign } = chunk.format;
+  const total = Math.round(chunk.durationSec * fps);
+  const from = Math.min(Math.max(Math.round(fromSec * fps), 0), total);
+  const to = Math.min(Math.max(Math.round(toSec * fps), from), total);
+  const ranges: ChunkRange[] = [];
+  for (const r of chunk.ranges) {
+    const rFrom = Math.round(r.chunkOffsetSec * fps);
+    const rTo = rFrom + (r.endByte - r.startByte) / blockAlign;
+    const a = Math.max(from, rFrom);
+    const b = Math.min(to, rTo);
+    if (a >= b) continue;
+    ranges.push({
+      name: r.name,
+      startByte: r.startByte + (a - rFrom) * blockAlign,
+      endByte: r.startByte + (b - rFrom) * blockAlign,
+      chunkOffsetSec: (a - from) / fps,
+      wallStartSec: r.wallStartSec + (a - rFrom) / fps,
+    });
+  }
+  return { runIndex: chunk.runIndex, format: chunk.format, startSec: chunk.startSec + from / fps, durationSec: (to - from) / fps, ranges };
+}
+
 /** The chunk as a WAV `Blob`: a fresh 44-byte header plus lazy slices of the source files. */
 export function chunkBlob(files: Map<string, Blob>, chunk: Chunk): Blob {
   const parts = chunk.ranges.map((r) => {

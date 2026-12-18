@@ -1,6 +1,6 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { chunkBlob, planChunks, type Segment } from '../src/core/wavHeader';
+import { chunkBlob, planChunks, subChunk, type Segment } from '../src/core/wavHeader';
 import { buildWav } from './fixtures/wav';
 
 // Low sample rates keep the generated files small; the chunk arithmetic is the same at 48 kHz.
@@ -86,6 +86,33 @@ describe('planChunks properties', () => {
           expect(Array.from(got)).toEqual(joined.slice(from, from + got.length));
           expect(got.length).toBe(Math.round(c.durationSec * bytesPerSec));
         }
+      }),
+      { numRuns: 50 },
+    );
+  });
+
+  it('builds each piece of a chunk byte for byte as that stretch of the chunk', async () => {
+    const pieceOf = fc.tuple(fc.double({ min: 0, max: 1, noNaN: true }), fc.double({ min: 0, max: 1, noNaN: true }));
+    await fc.assert(
+      fc.asyncProperty(session, fc.nat(), pieceOf, async ({ chunkSec, overlapSec, segments }, pick, [x, y]) => {
+        const files = new Map<string, Blob>();
+        segments.forEach((s, i) => {
+          const wav = buildWav({ sampleRate: s.format.sampleRate, frames: s.dataSize / 4, fill: (b) => (i * 37 + b) % 256 });
+          const padded = new Uint8Array(s.dataOffset + s.dataSize);
+          padded.set(wav.subarray(44), s.dataOffset);
+          files.set(s.name, new Blob([padded]));
+        });
+        const chunks = planChunks(segments, chunkSec, overlapSec);
+        const chunk = chunks[pick % chunks.length]!;
+        const fps = chunk.format.sampleRate;
+        const [lo, hi] = [Math.min(x, y), Math.max(x, y)].map((f) => f * chunk.durationSec);
+        const piece = subChunk(chunk, lo!, hi!);
+        const whole = new Uint8Array(await chunkBlob(files, chunk).arrayBuffer()).subarray(44);
+        const got = new Uint8Array(await chunkBlob(files, piece).arrayBuffer()).subarray(44);
+        const from = Math.round((piece.startSec - chunk.startSec) * fps) * 4;
+        expect(from).toBe(Math.round(lo! * fps) * 4);
+        expect(got.length).toBe(Math.round(piece.durationSec * fps) * 4);
+        expect(Array.from(got)).toEqual(Array.from(whole.subarray(from, from + got.length)));
       }),
       { numRuns: 50 },
     );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildWavHeader, chunkBlob, parseWavHeader, planChunks, type Segment } from '../src/core/wavHeader';
+import { buildWavHeader, chunkBlob, parseWavHeader, planChunks, subChunk, type Segment } from '../src/core/wavHeader';
 import { buildWav, dataOffsetOf } from './fixtures/wav';
 
 const buf = (u: Uint8Array) => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength) as ArrayBuffer;
@@ -148,5 +148,44 @@ describe('chunkBlob', () => {
     expect(parseWavHeader(buf(bytes), bytes.length)).toMatchObject({ dataSize: 2400, sampleRate: 100, durationSec: 6 });
     expect(bytes.slice(44, 44 + 1200).every((x) => x === 1)).toBe(true);
     expect(bytes.slice(44 + 1200).every((x) => x === 2)).toBe(true);
+  });
+});
+
+describe('subChunk', () => {
+  // Two 300 s files at 10 Hz with 5 s between them; the chunk covers 250-550 s of the run's audio.
+  const fmt = { ...FLOAT48K, sampleRate: 10 };
+  const segs: Segment[] = [
+    { name: 'a.wav', format: fmt, dataOffset: 44, dataSize: 300 * 40, wallStartSec: 0 },
+    { name: 'b.wav', format: fmt, dataOffset: 44, dataSize: 300 * 40, wallStartSec: 305 },
+  ];
+  const chunk = planChunks(segs, 300, 50)[1]!;
+
+  it('returns the whole chunk unchanged', () => {
+    expect(chunk.startSec).toBe(250);
+    expect(subChunk(chunk, 0, chunk.durationSec)).toEqual(chunk);
+  });
+
+  it('trims a piece across the file boundary to both files, with offsets and wall times moved', () => {
+    // 40-60 s into the chunk is 290-310 s of the run: the last 10 s of a.wav and the first 10 s of b.wav.
+    const piece = subChunk(chunk, 40, 60);
+    expect(piece).toMatchObject({ runIndex: chunk.runIndex, startSec: 290, durationSec: 20 });
+    expect(piece.ranges).toEqual([
+      { name: 'a.wav', startByte: 44 + 290 * 40, endByte: 44 + 300 * 40, chunkOffsetSec: 0, wallStartSec: 290 },
+      { name: 'b.wav', startByte: 44, endByte: 44 + 10 * 40, chunkOffsetSec: 10, wallStartSec: 305 },
+    ]);
+  });
+
+  it('drops a file the piece does not reach', () => {
+    const piece = subChunk(chunk, 100, 120);
+    expect(piece.ranges.map((r) => r.name)).toEqual(['b.wav']);
+    expect(piece.ranges[0]).toMatchObject({ startByte: 44 + 50 * 40, chunkOffsetSec: 0, wallStartSec: 355 });
+  });
+
+  it('starts and ends on whole frames', () => {
+    // At 10 Hz a frame is 0.1 s: 12.34 s rounds to 12.3 s, 20.06 s to 20.1 s.
+    const piece = subChunk(chunk, 12.34, 20.06);
+    expect(piece.startSec).toBeCloseTo(262.3, 9);
+    expect(piece.durationSec).toBeCloseTo(7.8, 9);
+    expect((piece.ranges[0]!.startByte - 44) % 4).toBe(0);
   });
 });
