@@ -25,7 +25,7 @@ middle of a chunk goes unnoticed. Simon decided on 2026-12-18:
 - a refused stretch is halved, and refused halves are halved again until only a small stretch is missing; the
   transcript gets a note there;
 - every stretch of more than 60 s without words, at a chunk's start, middle or end, is sent again on its own;
-  if it stays empty, the transcript gets a note there. Two exceptions, both only noted: a stretch whose request
+  if it stays empty, the transcript gets a note there. Two exceptions, both only noted (Simon, 2026-12-18): a stretch whose request
   would be the whole piece, since identical audio gets an identical answer (step 3), and a stretch inside a
   request that was itself sent to fill a stretch, which bounds the requests.
 

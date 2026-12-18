@@ -209,6 +209,7 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
     speaker inside a chunk, or to a chunk Gemini refused or cut short. On five more AMI
     meetings a longer overlap gave fewer extra labels, while wrong links showed no trend; at 60 s the generous
     rule made two wrong links in one meeting that the cautious rule did not (probe note, "overlap sweep").
+    Simon kept the generous rule on that evidence (2026-12-18): his recordings are mostly two people.
   - A speaker who stays unlinked gets a new label, never one already in use.
   - Labels in the transcript are `S1`, `S2`, … for the session; the front matter lists how each label was
     linked, so a reader can see which links rest on a vote and which on elimination.
