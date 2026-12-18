@@ -69,9 +69,9 @@ describe('buildTranscriptionRequest', () => {
     });
   });
 
-  it('adds languages and a vocabulary only when given', () => {
-    const body = buildTranscriptionRequest(new Uint8Array([1]), { languageCodes: ['de-DE', 'en-US'], customVocabulary: ['Insta360'] });
-    expect(body.generation_config.transcription_config).toMatchObject({ language_codes: ['de-DE', 'en-US'], custom_vocabulary: ['Insta360'] });
+  it('adds a vocabulary only when given', () => {
+    const body = buildTranscriptionRequest(new Uint8Array([1]), { customVocabulary: ['Insta360'] });
+    expect(body.generation_config.transcription_config).toMatchObject({ custom_vocabulary: ['Insta360'] });
   });
 });
 
@@ -156,5 +156,23 @@ describe('transcribeChunk', () => {
     const sleep = async () => controller.abort();
     await expect(transcribeChunk(new Uint8Array([1]), { ...OPTS, sleep, signal: controller.signal }, f.fetchFn)).rejects.toThrow(/abort/i);
     expect(f.calls).toHaveLength(1);
+  });
+
+  it('retries a 200 response whose body is not JSON, as a connection cut mid-body leaves', async () => {
+    const f = fakeFetch([new Response('{"status": "compl', { status: 200 }), json(200, DOC_EXAMPLE)]);
+    await expect(transcribeChunk(new Uint8Array([1]), OPTS, f.fetchFn)).resolves.toHaveLength(2);
+    expect(f.calls).toHaveLength(2);
+  });
+
+  it('stops at once when cancelled while an error response is read, without waiting out the backoff', async () => {
+    const controller = new AbortController();
+    const fetchFn: FetchFn = async () => {
+      controller.abort();
+      return json(503, {});
+    };
+    const t0 = Date.now();
+    // The real wait: the first backoff is at least 2 s.
+    await expect(transcribeChunk(new Uint8Array([1]), { apiKey: 'k', signal: controller.signal }, fetchFn)).rejects.toThrow(/abort/i);
+    expect(Date.now() - t0).toBeLessThan(500);
   });
 });

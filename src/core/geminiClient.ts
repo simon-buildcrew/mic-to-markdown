@@ -34,8 +34,6 @@ export function base64(bytes: Uint8Array): string {
 }
 
 export interface TranscriptionOptions {
-  /** BCP-47 codes such as de-DE; empty or absent lets the model detect the language. */
-  languageCodes?: string[];
   /** Names and terms the model should spell this way, at most 1000. */
   customVocabulary?: string[];
 }
@@ -44,7 +42,6 @@ export function buildTranscriptionRequest(mp3: Uint8Array, opts: TranscriptionOp
   const transcription_config: Record<string, unknown> = {
     mode: { type: 'verbatim', diarization_mode: 'speaker', timestamp_granularities: ['word'] },
   };
-  if (opts.languageCodes?.length) transcription_config.language_codes = opts.languageCodes;
   if (opts.customVocabulary?.length) transcription_config.custom_vocabulary = opts.customVocabulary;
   return {
     model: TRANSCRIBE_MODEL,
@@ -88,6 +85,8 @@ export function parseTranscription(response: unknown): Word[] {
 }
 
 function wait(ms: number, signal?: AbortSignal): Promise<void> {
+  // An abort that happened before the listener exists fires no event, so it is checked here.
+  if (signal?.aborted) return Promise.reject(signal.reason);
   return new Promise((resolve, reject) => {
     const t = setTimeout(resolve, ms);
     signal?.addEventListener('abort', () => {
@@ -126,7 +125,18 @@ export async function transcribeChunk(
       lastError = new GeminiError(`network error: ${String(e)}`);
       continue;
     }
-    if (res.ok) return parseTranscription(await res.json());
+    if (res.ok) {
+      let body: unknown;
+      try {
+        body = await res.json();
+      } catch (e) {
+        if (signal?.aborted) throw signal.reason;
+        // A body cut off mid-transfer: a network failure, retried like one.
+        lastError = new GeminiError(`unreadable response body: ${String(e)}`, res.status);
+        continue;
+      }
+      return parseTranscription(body);
+    }
     const detail = await res.text().then(
       (t) => {
         try {
