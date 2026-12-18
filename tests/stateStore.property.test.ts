@@ -35,7 +35,7 @@ const state = fc.record({
   updatedAt: iso,
   settings: fc.record({
     chunkDurationSec: fc.integer({ min: 60, max: 840 }),
-    chunkOverlapSec: fc.integer({ min: 0, max: 30 }),
+    chunkOverlapSec: fc.integer({ min: 0, max: 120 }),
     sessionGapSec: fc.integer({ min: 1, max: 300 }),
     minFreeHours: fc.double({ min: 1, max: 100, noNaN: true }),
     postProcessingEnabled: fc.boolean(),

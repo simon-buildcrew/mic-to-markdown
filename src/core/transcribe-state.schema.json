@@ -56,8 +56,8 @@
         "chunkOverlapSec": {
           "type": "integer",
           "minimum": 0,
-          "maximum": 30,
-          "default": 8
+          "maximum": 120,
+          "default": 60
         },
         "sessionGapSec": {
           "type": "integer",

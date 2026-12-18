@@ -70,7 +70,7 @@ const mapOf = (c: Check): Check => (v, p) => {
 const settingsCheck = object(
   {
     chunkDurationSec: num(60, 840, true),
-    chunkOverlapSec: num(0, 30, true),
+    chunkOverlapSec: num(0, 120, true),
     sessionGapSec: num(1, 300, true),
     minFreeHours: num(1),
     estimatedBytesPerHour: num(-Infinity, Infinity, true),

@@ -28,6 +28,12 @@ export interface ChunkWords {
  */
 export type LinkPolicy = 'cautious' | 'generous';
 
+/**
+ * The policy the app uses. In a two-person dialogue, once the vote links one speaker the other is the only one
+ * left on each side, and the generous policy links that pair too.
+ */
+export const DEFAULT_LINK_POLICY: LinkPolicy = 'generous';
+
 export interface SpeakerLink {
   chunkIndex: number;
   /** Gemini's id inside that chunk. */

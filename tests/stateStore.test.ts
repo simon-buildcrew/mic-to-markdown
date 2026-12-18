@@ -45,11 +45,24 @@ describe('validateState', () => {
 describe('validateState at the schema bounds', () => {
   const fields = ['chunkDurationSec', 'chunkOverlapSec', 'sessionGapSec', 'minFreeHours'] as const;
   // Each bound, its neighbours, and a fraction inside every range, which the integer fields must reject.
-  const values = [-1, 0, 0.5, 1, 15.5, 29, 30, 31, 59, 60, 61, 100.5, 299, 300, 301, 839, 840, 841];
+  const values = [-1, 0, 0.5, 1, 15.5, 29, 30, 31, 59, 60, 61, 100.5, 119, 120, 121, 299, 300, 301, 839, 840, 841];
   it.each(fields.flatMap((f) => values.map((v) => [f, v] as const)))('settings.%s = %s agrees with the schema', (field, value) => {
     const s: any = clone(EXAMPLE);
     s.settings[field] = value;
     expect(validateState(s).ok).toBe(schemaValid(s));
+  });
+});
+
+// Speakers are linked across chunks only where they talk inside the overlap; in a two-person dialogue both
+// usually do within a minute, so 60 s is the default and overlaps up to 120 s stay allowed for measurement.
+describe('chunk overlap setting', () => {
+  it('defaults to 60 s and accepts up to 120 s', () => {
+    expect(schema.properties.settings.properties.chunkOverlapSec.default).toBe(60);
+    for (const [value, ok] of [[60, true], [120, true], [121, false]] as const) {
+      const s: any = clone(EXAMPLE);
+      s.settings.chunkOverlapSec = value;
+      expect([value, validateState(s).ok, schemaValid(s)]).toEqual([value, ok, ok]);
+    }
   });
 });
 

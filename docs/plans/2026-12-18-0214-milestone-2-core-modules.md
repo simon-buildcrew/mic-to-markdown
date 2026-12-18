@@ -20,7 +20,8 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 - **Session:** consecutive recording files with gaps of at most `sessionGapSec` (default 10 s) between them.
   One session becomes one Markdown transcript.
 - **Chunk:** a stretch of a session's audio of at most 840 s, sent to Gemini in one request. Consecutive chunks
-  share 8 s of audio, the overlap.
+  share 60 s of audio, the overlap (setting `chunkOverlapSec`, 0 to 120 s; the spec's 8 s and 30 s maximum
+  were raised by Simon, 2026-12-18, after the probes).
 - **State file:** `transcribe-state.json` in the mic's recording folder, which records what was transcribed.
 - **Workspace folder:** the local Git folder the transcripts are written to.
 
@@ -199,15 +200,18 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
     - **generous:** after the vote, when exactly one speaker on each side is still unlinked, the two are linked
       too. A speaker whose overlap words matched a label that a stronger match took stays out: Gemini split
       that person in two, so pairing it with someone else would put two people under one label.
-  - Which one becomes the default is Simon's call after the measurement below (Simon, 2026-12-18). His two
-    answers pointed both ways: an LLM must never take two people for one, and one person split across two
-    labels is the worse error.
+  - The app uses the generous policy with a 60 s overlap (`DEFAULT_LINK_POLICY`; Simon, 2026-12-18). His
+    recordings are mostly two-person dialogues, where both people usually speak within a minute; once the
+    vote links one of them, the other is the only speaker left on each side. On the four-person AMI meeting
+    the two policies gave identical results, because two or three speakers stayed unlinked at every boundary.
+  - Still measured: an overlap sweep (8, 30, 60, 90, 120 s) on seven four-person AMI meetings, and two-person
+    dialogues spoken by Gemini TTS, the case the default is chosen for.
   - A speaker who stays unlinked gets a new label, never one already in use.
   - Labels in the transcript are `S1`, `S2`, … for the session; the front matter lists how each label was
     linked, so a reader can see which links rest on a vote and which on elimination.
   - Measured before it ships, on AMI EN2002a, whose reference says who speaks when: how often one person is
-    split across labels, and how often two people share one, for both policies at an overlap of 8 s and of
-    30 s (the schema's maximum).
+    split across labels, and how often two people share one, for both policies at overlaps from 8 s to 120 s.
+    Results: `docs/probes/2026-12-18-probes.md`.
 - `postProcess` is not built. The spec has it align speakers through the overlap and apply the glossary;
   `linkSpeakers` now does the first without a model, and probe 3 shows whether `custom_vocabulary` can do the
   second inside the transcription request. What is left for it is a decision for Simon (see "Open for Simon").
