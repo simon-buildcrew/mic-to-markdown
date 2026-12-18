@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import { assembleTranscript, linkSpeakers, type ChunkWords, type Word } from '../src/core/transcript';
+import type { Chunk } from '../src/core/wavHeader';
+
+const FMT = { audioFormat: 3, sampleRate: 48000, numChannels: 1, bitsPerSample: 32, blockAlign: 4 };
+
+/** A chunk of one file that starts at wall-clock time = audio time. */
+const chunk = (startSec: number, durationSec: number, runIndex = 0): Chunk => ({
+  runIndex,
+  format: FMT,
+  startSec,
+  durationSec,
+  ranges: [{ name: 'a.wav', startByte: 0, endByte: 1, chunkOffsetSec: 0, wallStartSec: startSec }],
+});
+
+/** Words one second apart, `text` split on spaces, starting at chunk-relative `at`. */
+const say = (speaker: string, at: number, text: string): Word[] =>
+  text.split(' ').map((t, i) => ({ speaker, startSec: at + i, endSec: at + i + 0.9, text: t }));
+
+describe('assembleTranscript', () => {
+  it('keeps every word of an utterance that runs across the chunk boundary exactly once', () => {
+    // Chunk A covers 0-100 s, chunk B 92-192 s: the overlap is 92-100 s, its middle 96 s.
+    // One speaker talks from 90 s to 105 s, so A has words 90-99 and B has words 92-105.
+    const words = 'w90 w91 w92 w93 w94 w95 w96 w97 w98 w99 w100 w101 w102 w103 w104 w105'.split(' ');
+    const a: ChunkWords = { chunk: chunk(0, 100), words: say('spk_1', 90, words.slice(0, 10).join(' ')) };
+    const b: ChunkWords = { chunk: chunk(92, 100), words: say('spk_1', 0, words.slice(2).join(' ')) };
+    const t = assembleTranscript([a, b], { policy: 'cautious' });
+    expect(t.words.map((w) => w.text)).toEqual(words);
+    expect(t.words.map((w) => w.startSec)).toEqual(words.map((_, i) => 90 + i));
+  });
+
+  it('maps timestamps through the ranges, so a gap between two files shows as a jump', () => {
+    const c: Chunk = {
+      ...chunk(0, 40),
+      ranges: [
+        { name: 'a.wav', startByte: 0, endByte: 1, chunkOffsetSec: 0, wallStartSec: 0 },
+        { name: 'b.wav', startByte: 0, endByte: 1, chunkOffsetSec: 20, wallStartSec: 25 },
+      ],
+    };
+    const t = assembleTranscript([{ chunk: c, words: [...say('spk_1', 18, 'a b'), ...say('spk_1', 21, 'c')] }], { policy: 'cautious' });
+    expect(t.words.map((w) => [w.text, w.startSec])).toEqual([
+      ['a', 18],
+      ['b', 19],
+      ['c', 26],
+    ]);
+  });
+
+  it('removes nothing between chunks of different runs, which do not overlap', () => {
+    const a: ChunkWords = { chunk: chunk(0, 50, 0), words: say('spk_1', 45, 'x y') };
+    const b: ChunkWords = { chunk: { ...chunk(0, 50, 1), ranges: [{ name: 'b.wav', startByte: 0, endByte: 1, chunkOffsetSec: 0, wallStartSec: 60 }] }, words: say('spk_1', 0, 'z') };
+    expect(assembleTranscript([a, b], { policy: 'cautious' }).words.map((w) => w.text)).toEqual(['x', 'y', 'z']);
+  });
+});
+
+describe('linkSpeakers', () => {
+  // A: 0-100 s, B: 70-170 s, so the overlap is 70-100 s.
+  const A = chunk(0, 100);
+  const B = chunk(70, 100);
+
+  it('gives a speaker the label of the speaker who said the same words at the same time in the overlap', () => {
+    const a = { chunk: A, words: [...say('spk_1', 10, 'hallo zusammen'), ...say('spk_2', 72, 'ich fange an mit dem bericht')] };
+    // In B, Gemini numbered the same two people the other way round.
+    const b = { chunk: B, words: [...say('spk_1', 2, 'ich fange an mit dem bericht'), ...say('spk_2', 40, 'danke')] };
+    const { labels, links } = linkSpeakers([a, b], 'cautious');
+    expect(labels[0]).toEqual({ spk_1: 'S1', spk_2: 'S2' });
+    expect(labels[1]).toEqual({ spk_1: 'S2', spk_2: 'S3' });
+    expect(links).toContainEqual({ chunkIndex: 1, speaker: 'spk_1', label: 'S2', via: 'vote', votes: 6, words: 6 });
+  });
+
+  it('links the one remaining speaker on each side by elimination only under the generous policy', () => {
+    const a = { chunk: A, words: [...say('spk_1', 10, 'eins zwei'), ...say('spk_2', 75, 'drei vier fuenf')] };
+    // spk_2 of A keeps talking in the overlap; spk_1 of A is silent there and returns in B as spk_2.
+    const b = { chunk: B, words: [...say('spk_1', 5, 'drei vier fuenf'), ...say('spk_2', 50, 'sechs')] };
+    expect(linkSpeakers([a, b], 'cautious').labels[1]).toEqual({ spk_1: 'S2', spk_2: 'S3' });
+    const generous = linkSpeakers([a, b], 'generous');
+    expect(generous.labels[1]).toEqual({ spk_1: 'S2', spk_2: 'S1' });
+    expect(generous.links).toContainEqual({ chunkIndex: 1, speaker: 'spk_2', label: 'S1', via: 'elimination' });
+  });
+
+  it('never gives two speakers of one chunk the same label', () => {
+    const a = { chunk: A, words: say('spk_1', 72, 'a b c d e f') };
+    // Gemini split one person into two speakers in B; both match spk_1 of A.
+    const b = { chunk: B, words: [...say('spk_1', 2, 'a b c'), ...say('spk_2', 5, 'd e f')] };
+    const labels = linkSpeakers([a, b], 'generous').labels[1]!;
+    expect(new Set(Object.values(labels)).size).toBe(2);
+  });
+
+  it('does not link on a single matching word', () => {
+    const a = { chunk: A, words: say('spk_1', 72, 'ja') };
+    const b = { chunk: B, words: say('spk_1', 2, 'ja') };
+    expect(linkSpeakers([a, b], 'cautious').labels[1]).toEqual({ spk_1: 'S2' });
+  });
+});
