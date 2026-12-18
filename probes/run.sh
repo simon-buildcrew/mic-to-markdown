@@ -16,4 +16,4 @@ if [ "${3:-}" = live ]; then
   GEMINI_PROBE_KEY="$(security find-generic-password -s mic-to-markdown-gemini-probe -w)"
   export GEMINI_PROBE_KEY
 fi
-npx pnpm@12.26.0 exec vitest run --config probes/vitest.probes.config.ts
+npx pnpm@12.26.0 exec vitest run --config probes/vitest.probes.config.ts probes/transcribe.probe.ts

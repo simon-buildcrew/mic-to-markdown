@@ -1,0 +1,106 @@
+{
+  "run": "SBC044-live",
+  "chunk": 1,
+  "matchSec": 1,
+  "before": {
+    "words": 0,
+    "referenceWords": 3103,
+    "referenceMatched": 0,
+    "speakers": 0
+  },
+  "after": {
+    "words": 2976,
+    "referenceWords": 3103,
+    "referenceMatched": 2773,
+    "speakers": 6
+  },
+  "mayRepeat": 4,
+  "requests": [
+    {
+      "startSec": 780,
+      "durationSec": 840,
+      "answeredBy": "SBC044-live"
+    },
+    {
+      "startSec": 780,
+      "durationSec": 425,
+      "answeredBy": "request-1"
+    },
+    {
+      "startSec": 780,
+      "durationSec": 217.5,
+      "answeredBy": "request-2"
+    },
+    {
+      "startSec": 780,
+      "durationSec": 113.8,
+      "answeredBy": "request-3"
+    },
+    {
+      "startSec": 780,
+      "durationSec": 61.9,
+      "answeredBy": "request-4"
+    },
+    {
+      "startSec": 780,
+      "durationSec": 34.8,
+      "answeredBy": "request-5"
+    },
+    {
+      "startSec": 780,
+      "durationSec": 19.6,
+      "answeredBy": "request-6"
+    },
+    {
+      "startSec": 795.2,
+      "durationSec": 19.6,
+      "answeredBy": "request-7"
+    },
+    {
+      "startSec": 807.1,
+      "durationSec": 34.8,
+      "answeredBy": "request-8"
+    },
+    {
+      "startSec": 831.9,
+      "durationSec": 61.9,
+      "answeredBy": "request-9"
+    },
+    {
+      "startSec": 831.9,
+      "durationSec": 34.8,
+      "answeredBy": "request-10"
+    },
+    {
+      "startSec": 831.9,
+      "durationSec": 19.6,
+      "answeredBy": "request-11"
+    },
+    {
+      "startSec": 847.1,
+      "durationSec": 19.6,
+      "answeredBy": "request-12"
+    },
+    {
+      "startSec": 858.9,
+      "durationSec": 34.8,
+      "answeredBy": "request-13"
+    },
+    {
+      "startSec": 883.8,
+      "durationSec": 113.7,
+      "answeredBy": "request-14"
+    },
+    {
+      "startSec": 987.5,
+      "durationSec": 217.5,
+      "answeredBy": "request-15"
+    },
+    {
+      "startSec": 1195,
+      "durationSec": 425,
+      "answeredBy": "request-16"
+    }
+  ],
+  "notes": []
+}
