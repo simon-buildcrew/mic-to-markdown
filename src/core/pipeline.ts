@@ -51,7 +51,7 @@ const HALVES_OVERLAP_SEC = 10;
 const MAX_EXTRA_REQUESTS = 16;
 
 /** A stretch of a piece the transcript lacks, with the note that says so. Times are seconds into `piece`. */
-interface Gap {
+export interface Gap {
   piece: Chunk;
   fromSec: number;
   toSec: number;
@@ -63,7 +63,7 @@ interface Gap {
  * A piece's words, times in seconds into the piece, and the stretches of it no request could transcribe.
  * `cw.mayRepeat` is always set: the speakers of further requests that no vote tied to the piece's others.
  */
-interface Part {
+export interface Part {
   cw: ChunkWords & { mayRepeat: string[] };
   gaps: Gap[];
 }
@@ -110,7 +110,7 @@ function tieSpeakers(
   };
 }
 
-interface RecoverContext {
+export interface RecoverContext {
   blobs: Map<string, Blob>;
   overlapSec: number;
   deps: PipelineDeps;
@@ -131,7 +131,7 @@ interface RecoverContext {
  * A further request's speakers are mapped onto the chunk's by `linkPair` over the audio both heard. One that
  * cannot be mapped keeps an id of its own, `<id>#<request number>`.
  */
-async function recoverChunk(chunk: Chunk, index: number, ctx: RecoverContext): Promise<Part> {
+export async function recoverChunk(chunk: Chunk, index: number, ctx: RecoverContext): Promise<Part> {
   const { overlapSec, deps, policy, signal } = ctx;
   let requests = 0;
 

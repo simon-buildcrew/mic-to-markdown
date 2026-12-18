@@ -1,0 +1,43 @@
+{
+  "run": "SBC045-ov60",
+  "chunk": 1,
+  "matchSec": 1,
+  "before": {
+    "words": 1370,
+    "referenceWords": 1426,
+    "referenceMatched": 643,
+    "speakers": 3
+  },
+  "after": {
+    "words": 1909,
+    "referenceWords": 1426,
+    "referenceMatched": 1100,
+    "speakers": 3
+  },
+  "mayRepeat": 0,
+  "requests": [
+    {
+      "startSec": 780,
+      "durationSec": 840,
+      "answeredBy": "SBC045-ov60"
+    },
+    {
+      "startSec": 821.5,
+      "durationSec": 201.9,
+      "answeredBy": "SBC045-gapC"
+    },
+    {
+      "startSec": 1132.2,
+      "durationSec": 487.8,
+      "answeredBy": "SBC045-gapA"
+    }
+  ],
+  "notes": [
+    {
+      "atSec": 1202.8,
+      "lengthSec": 161,
+      "referenceWords": 33,
+      "text": "no words for the next 161 s, also when sent again; the transcription may be incomplete."
+    }
+  ]
+}
