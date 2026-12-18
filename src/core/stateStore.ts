@@ -19,8 +19,6 @@ export interface StateStore {
   write(state: State): Promise<void>;
 }
 
-// ---- validation, mirroring transcribe-state.schema.json (spec section 8) ----
-
 type Check = (v: unknown, path: string) => string | null;
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -125,8 +123,6 @@ export function validateState(x: unknown): { ok: true; state: State } | { ok: fa
   return err ? { ok: false, reason: err } : { ok: true, state: x as State };
 }
 
-// ---- serialization: copy known fields by name, so nothing else (an API key) can reach the file ----
-
 function pick<T extends object>(src: T, keys: (keyof T)[]): T {
   const out = {} as T;
   for (const k of keys) if (src[k] !== undefined) out[k] = src[k];
@@ -146,6 +142,7 @@ const SESSION_KEYS: (keyof SessionRecord)[] = ['startedAt', 'sourceFiles', 'outp
 const mapValues = <A, B>(o: Record<string, A>, f: (a: A) => B) =>
   Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)]));
 
+/** The state file's text. Every field is copied by name, so nothing else, such as an API key, reaches the file. */
 export function serializeState(s: State): string {
   const out: State = {
     schemaVersion: 1,
@@ -159,8 +156,6 @@ export function serializeState(s: State): string {
   if (!check.ok) throw new StateFileError(`refusing to write an invalid state: ${check.reason}`);
   return JSON.stringify(out, null, 2) + '\n';
 }
-
-// ---- stores ----
 
 async function readStateFile(dir: DirHandle): Promise<State | null> {
   let text: string;
@@ -244,8 +239,6 @@ export function fallbackStore(mic: DirHandle, dbName: string): StateStore {
     },
   };
 }
-
-// ---- status from transcripts in the workspace folder ----
 
 /** The `source_files` list from a transcript's YAML front matter, as `renderMarkdown` writes it. */
 function sourceFiles(markdown: string): { sources: string[]; model: string | null } {

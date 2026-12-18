@@ -60,7 +60,7 @@ export function renderMarkdown(s: TranscriptSession, words: Word[], meta: Transc
     `post_processed: ${meta.postProcessed}`,
     'source_files:',
     ...s.sourceFiles.map((f) => `  - ${f}`),
-    'speaker_labels: session-wide; S1, S2, ... are linked across 14-minute chunks through their overlap',
+    'speaker_labels: session-wide; S1, S2, ... are linked across chunks through their overlap',
     ...(meta.links.length ? ['speaker_links:', ...meta.links.map(describeLink)] : []),
     '---',
     '',

@@ -33,7 +33,7 @@ describe('renderMarkdown', () => {
         'source_files:',
         '  - audio_261211_090000_32bit_orig.wav',
         '  - audio_261211_093000_32bit_orig.wav',
-        'speaker_labels: session-wide; S1, S2, ... are linked across 14-minute chunks through their overlap',
+        'speaker_labels: session-wide; S1, S2, ... are linked across chunks through their overlap',
         'speaker_links:',
         '  - "chunk 2: spk_2 = S1 (vote, 5 of 6 overlap words)"',
         '  - "chunk 2: spk_1 = S3 (new label; may be a speaker who already has one)"',

@@ -1,10 +1,10 @@
 // Turns per-chunk transcription results into one session transcript.
 //
 // Consecutive chunks of a run share `overlap` seconds of audio, so both transcribe those seconds:
-// - the doubled words are removed at the middle of the overlap, word by word, so an utterance that runs
-//   across a chunk boundary keeps every word;
+// - the doubled words are removed at a word both chunks heard, so an utterance that runs across a chunk
+//   boundary keeps every word;
 // - the same doubled words tell which speaker of one chunk is which speaker of the next. Gemini numbers
-//   speakers anew in every request, so `spk_1` of two chunks need not be one person.
+//   speakers anew in every request, so `spk:0` of two chunks need not be one person.
 
 import type { Chunk } from './wavHeader';
 

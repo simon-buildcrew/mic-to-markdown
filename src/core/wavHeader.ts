@@ -1,6 +1,6 @@
 // Reads WAV headers and plans the byte ranges that become the chunks sent for transcription.
 //
-// A WAV file is a RIFF container: a 12-byte "RIFF....WAVE" preamble, then chunks of an 4-byte id, a 4-byte
+// A WAV file is a RIFF container: a 12-byte "RIFF....WAVE" preamble, then chunks of a 4-byte id, a 4-byte
 // little-endian size and a body padded to an even length. `fmt ` describes the audio, `data` holds it, and
 // recorders may put others (`LIST`, `bext`, `JUNK`) in between.
 

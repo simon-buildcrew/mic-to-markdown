@@ -113,17 +113,22 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 
 ### 3. `src/core/cleanup.ts`
 
-- `planCleanup(wavFiles, state, settings, capacityBytes)` is pure and returns either a list to delete or the
-  list of untranscribed files that block it.
+- `planCleanup(wavFiles, statuses, settings, capacityBytes)` is pure and returns either a list to delete or
+  the list of untranscribed files that block it. `statuses` is the state file's `files`.
   - `usedBytes` sums every WAV file in the folder; `freeBytes = capacity − used`; the target is
-    `minFreeHours × estimatedBytesPerHour`.
+    `minFreeHours × estimatedBytesPerHour`, with the spec's 691 200 000 bytes per hour when the setting is
+    absent.
   - The unit of deletion is a recording: its `_orig` file plus a `_processed` file with the same timestamp, if
     any. Only the `_orig` file has a transcription status, so the gate looks at that one. A `_processed` file
     without its `_orig` file counts as untranscribed.
   - Recordings are queued oldest first until `free + queued ≥ target`.
   - The queue passes the gate only when every queued recording's status is `transcribed`. Otherwise the plan
     returns the blocking files with date and duration, for the confirmation dialog the spec asks for.
-- `executeCleanup(dir, plan, stateStore)`: removes the files, then removes exactly those files' entries from the
+  - Two more cases block, because the status alone would let an untranscribed recording go unasked:
+    - a state record whose size or modified time differs from the file counts as no record (`missing`): a new
+      recording under a reused name, after the mic's clock reset;
+    - a transcribed recording with a coverage note (see the pipeline) counts as `incomplete`.
+- `executeCleanup(dir, plan, stateStore, {confirmed})`: removes the files, then removes exactly those files' entries from the
   state file in one write. A folder scan never removes state entries, so a wrong or half-listed folder cannot
   wipe the state. A file that is already gone counts as deleted. A crash between the two steps leaves state
   entries without a file; the UI shows them as deleted, and nothing else depends on them.
@@ -144,9 +149,12 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
     still read, and this browser's new records go to IndexedDB. They are shown together with the mic's state.
 - IndexedDB belongs to one browser on one device, so records kept there never reach another device by
   themselves. The transcripts do: they land in the workspace folder, which is a Git repository, and their front
-  matter lists `source_files`. `reconcileFromTranscripts(workspaceDir, state)` marks every file named in a
-  transcript there as `transcribed`. A desktop that pulled the transcripts written on Android therefore sees
-  those recordings as done, and can clean them up.
+  matter lists `source_files`. `reconcileFromTranscripts(workspaceDir, state, micFiles)` marks every file named
+  in a transcript there as `transcribed`, and creates the record when the state has none but the mic has the
+  file. A desktop that pulled the transcripts written on Android therefore sees those recordings as done, and
+  can clean them up. A transcript with coverage notes marks its files with a note too.
+- An empty state file counts as no state file: a first write that failed after creating the file leaves one,
+  and it holds nothing to protect.
 - A state file that fails schema validation, has unknown fields, or has a `schemaVersion` other than 1 is never
   overwritten: the app reports it and stays read-only.
 - The writer builds its output by copying the schema's fields by name, so no extra field such as an API key
@@ -160,11 +168,11 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 
 ### 5. `src/core/geminiClient.ts` and `src/core/markdown.ts`
 
-- `transcribeChunk(mp3: Uint8Array, opts, fetchFn, signal)`: one `POST /v1beta/interactions` with the audio
+- `transcribeChunk(mp3: Uint8Array, {apiKey, customVocabulary, signal}, fetchFn)`: one `POST /v1beta/interactions` with the audio
   inline as base64, `mode: {type: "verbatim", diarization_mode: "speaker", timestamp_granularities: ["word"]}`
   and the key in `x-goog-api-key`.
-  - Retries 429, 5xx and network errors with doubling backoff, at most 4 attempts; any other error fails the
-    chunk. Cancelling stops before the next attempt.
+  - Retries 429, 5xx and network errors, including a 200 whose body is not JSON, with doubling backoff, at most
+    4 attempts; any other error fails the chunk. Cancelling stops before the next attempt.
   - The documented example has no inline audio part; `{type: "audio", mime_type: "audio/mp3", data}` follows the
     inline PDF example of the file-input page. Probe 1 confirms it.
 - `parseTranscription(response)`: turns the response into words `{ speaker, startSec, endSec, text }`.
@@ -174,9 +182,11 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
   - Built against the documented example first. The real shape comes from the probe below; its response is
     committed as a fixture, made from openly licensed or synthetic audio only.
 - `assembleTranscript(chunks)`: maps each chunk's word timestamps to session time and removes the doubled
-  overlap at word level: words from chunk `k` are kept if they start before the middle of the overlap with
-  chunk `k+1`, words from chunk `k+1` if they start at or after it. `renderMarkdown` builds the turns from the
-  kept words, so a turn that runs across the boundary keeps all its words.
+  overlap at word level. The two chunks time the overlap's words independently, so the cut is a word both
+  heard (same text, within 0.75 s), the matched pair nearest the middle of the overlap: chunk `k` keeps its
+  words up to that word, chunk `k+1` its words after it, each by its own clock. Without a matched pair the cut
+  is the middle. `renderMarkdown` builds the turns from the kept words, so a turn that runs across the boundary
+  keeps all its words.
 - `linkSpeakers(chunks, policy)` in `src/core/transcript.ts` gives speakers one label for the whole session
   (Simon, 2026-12-18). Gemini numbers speakers anew in every request, so `spk:0` in one chunk and `spk:0` in the
   next need not be the same person.
@@ -185,7 +195,8 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
   - Two policies, chosen by setting:
     - **cautious:** only the vote links, and only when a clear majority of the overlap words agree;
     - **generous:** after the vote, when exactly one speaker on each side is still unlinked, the two are linked
-      too.
+      too. A speaker whose overlap words matched a label that a stronger match took stays out: Gemini split
+      that person in two, so pairing it with someone else would put two people under one label.
   - Which one becomes the default is Simon's call after the measurement below (Simon, 2026-12-18). His two
     answers pointed both ways: an LLM must never take two people for one, and one person split across two
     labels is the worse error.
@@ -220,7 +231,8 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
     warns of out-of-memory crashes. The mount is read-only, so the MP3 is written outside it. The browser test
     shows WORKERFS works with the core.
   - Cancelling terminates the ffmpeg worker: ffmpeg.wasm's own `signal` option only rejects the promise while
-    the worker keeps encoding. The next encode loads a fresh core.
+    the worker keeps encoding. The next encode loads a fresh core. Any other failure terminates the core too,
+    since a failed run can leave its mount behind and fail every later chunk.
   - In headless Chromium on an M-series Mac, 60 s of audio encodes in about 150 ms.
 - Tests:
   - Node: `ffmpegArgs` contains the spec's filter and codec tokens in the spec's order.
@@ -239,9 +251,11 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 - Write order: the transcript goes to the workspace folder first, the state file after it, once per session.
   A crash or cancel in between leaves a transcript the state does not know about, which
   `reconcileFromTranscripts` repairs; the reverse order could mark a recording done without a transcript.
-- A chunk with no words, or whose last word ends more than 60 s before the chunk does, gets a note in the
-  transcript at that point. It does not fail the chunk: a meeting can end in silence. Over-long requests fail
-  quietly (claims check, point 2), so the note is a hint for a person, not a check.
+- A chunk whose last word ends more than 60 s before the chunk does gets a coverage note in the transcript at
+  that point; a chunk with no words counts its whole length, so a short silent last chunk gets none. It does
+  not fail the chunk: a meeting can end in silence. Over-long requests fail quietly (claims check, point 2), so
+  the note is a hint for a person. The files the noted chunk covers keep the status `transcribed` with the note
+  in `errorMessage`, and the cleanup asks before deleting them.
 - `workspaceWriter(dir, {overwrite})` writes into the workspace folder and refuses an existing transcript
   unless built with `overwrite`; the UI will ask. With no workspace folder connected the UI offers the
   transcript as a browser download, as the spec says; that writer belongs to the UI milestone.

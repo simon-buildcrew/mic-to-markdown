@@ -20,7 +20,7 @@ const session = fc
     let wall = 0;
     const segments: Segment[] = files.map((f, i) => {
       const frames = Math.max(1, Math.round(f.chunkFraction * chunkSec * sampleRate));
-      // An odd-free but not frame-aligned data offset, as a LIST or bext chunk before data produces.
+      // An even data offset that is not a multiple of blockAlign, as a LIST or bext chunk before data produces.
       const seg = { name: `f${i}.wav`, format, dataOffset: 44 + 2 * f.padBytes, dataSize: frames * 4, wallStartSec: wall };
       wall += frames / sampleRate + f.gapSec;
       return seg;
