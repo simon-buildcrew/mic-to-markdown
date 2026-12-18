@@ -149,10 +149,12 @@ export function toWall(chunk: Chunk, t: number): number {
  * Both chunks transcribe the overlap and time its words independently, so one cut time applied to both clocks
  * can keep a word twice or drop it. The cut is therefore a word both chunks heard, the matched pair nearest the
  * overlap's middle: `prev` keeps it, `cur` starts after it. Without a matched pair, the cut is the middle.
+ * A chunk without words, such as one Gemini refused, heard nothing to cut against, so its neighbour keeps all
+ * of its own words.
  */
 function cutBetween(prev: ChunkWords, cur: ChunkWords): { keepPrev: (run: number) => boolean; keepCur: (run: number) => boolean } | null {
   const ov = overlapOf(prev.chunk, cur.chunk);
-  if (!ov) return null;
+  if (!ov || prev.words.length === 0 || cur.words.length === 0) return null;
   const mid = (ov.from + ov.to) / 2;
   // A word at the overlap's edge can fall just outside it by one chunk's clock, so the search reaches a match
   // tolerance beyond both edges.

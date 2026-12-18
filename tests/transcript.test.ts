@@ -66,6 +66,17 @@ describe('assembleTranscript', () => {
     ]);
   });
 
+  it('keeps all overlap words of a chunk whose neighbour has no words', () => {
+    // A neighbour without words, such as a chunk Gemini refused, heard nothing to cut against. Words of A in
+    // the second half of the overlap (96-100 s) and words of C in the first half of theirs (184-188 s) are the
+    // ones a cut at the overlap's middle would drop.
+    const a: ChunkWords = { chunk: chunk(0, 100), words: say('spk_1', 93, 'a93 a94 a95 a96 a97 a98 a99') };
+    const b: ChunkWords = { chunk: chunk(92, 100), words: [] };
+    const c: ChunkWords = { chunk: chunk(184, 100), words: say('spk_1', 0, 'c184 c185 c186 c187 c188 c189') };
+    const t = assembleTranscript([a, b, c], { policy: 'cautious' });
+    expect(t.words.map((w) => w.text)).toEqual(['a93', 'a94', 'a95', 'a96', 'a97', 'a98', 'a99', 'c184', 'c185', 'c186', 'c187', 'c188', 'c189']);
+  });
+
   it('removes nothing between chunks of different runs, which do not overlap', () => {
     const a: ChunkWords = { chunk: chunk(0, 50, 0), words: say('spk_1', 45, 'x y') };
     const b: ChunkWords = { chunk: { ...chunk(0, 50, 1), ranges: [{ name: 'b.wav', startByte: 0, endByte: 1, chunkOffsetSec: 0, wallStartSec: 60 }] }, words: say('spk_1', 0, 'z') };
