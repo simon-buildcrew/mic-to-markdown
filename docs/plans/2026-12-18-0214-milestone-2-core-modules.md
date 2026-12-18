@@ -175,20 +175,31 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
   overlap at word level: words from chunk `k` are kept if they start before the middle of the overlap with
   chunk `k+1`, words from chunk `k+1` if they start at or after it. Utterances are rebuilt from the kept words,
   so an utterance that runs across the boundary keeps all its words.
-- Speaker labels stay as Gemini returns them (Simon, 2026-12-18). Gemini numbers speakers per request, so the
-  transcript gets a marker line at each chunk boundary saying that speaker numbers restart there, and the
-  front matter says `speaker_ids: per_chunk`.
+- `linkSpeakers(chunks, policy)` in `src/core/speakers.ts` gives speakers one label for the whole session
+  (Simon, 2026-12-18). Gemini numbers speakers anew in every request, so `spk_1` in one chunk and `spk_1` in the
+  next need not be the same person.
+  - Both chunks transcribe the overlap. Words that the two chunks place at the same time vote: chunk `k+1`'s
+    speaker gets chunk `k`'s label when most of its overlap words fall on that label.
+  - Simon ranks one person under two labels as the worse error, so linking is generous: after the vote, when
+    exactly one speaker on each side is still unlinked, the two are linked too.
+  - A speaker who stays unlinked gets a new label, never one already in use.
+  - Labels in the transcript are `S1`, `S2`, … for the session; the front matter lists how each label was
+    linked, so a reader can see which links rest on a vote and which on elimination.
+  - Measured before it ships, on AMI EN2002a, whose reference says who speaks when: how often one person is
+    split across labels, and how often two people share one, at an overlap of 8 s and of 30 s (the schema's
+    maximum).
 - `postProcess(chunkTranscripts, glossary, model, fetchFn, signal)`: off by default. It receives the chunk
   transcripts with their overlaps still in and marked, because the spec has it align speakers through the
   overlap. One text-only `generateContent` call with the spec's three instructions. Its result is rejected,
   and the raw transcript kept, when its word count differs from the input's by more than 5 %: the spec forbids
   rewording, and this catches a summary.
   - Default model `gemini-4-hydrogen`, because the spec's `gemini-2.5-flash` was deprecated on 2026-12-01.
-- `renderMarkdown(session, words, meta)`: front matter and lines as in spec section 9, plus the
-  `speaker_ids` field and the boundary markers. File name: the session id plus `_transkript.md`, so two
+- `renderMarkdown(session, words, meta)`: front matter and lines as in spec section 9, with session-wide
+  speaker labels and the list of speaker links. File name: the session id plus `_transkript.md`, so two
   sessions starting in the same minute get two files.
 - Tests: request body and headers against a fake `fetch`; retry counts; the coverage warning; Markdown output
-  compared to the spec's example. Properties: after assembly, timestamps never go backwards, and every word
+  compared to the spec's example; speaker linking on hand-built chunks where the overlap vote and the
+  elimination step each decide one link, and where a speaker absent from the overlap gets a new label. Properties: after assembly, timestamps never go backwards, and every word
   outside the overlaps appears exactly once, including words of an utterance that crosses a boundary.
 
 ### 6. `src/core/ffmpegWorker.ts`
@@ -227,7 +238,7 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 - Key: a Gemini Developer API key in the billed Google Cloud project `buildcrewai-eng-dev-playground`, limited
   to the Gemini API, kept in the macOS keychain and deleted after the probes (Simon, 2026-12-18). A billed
   project keeps Google from using the audio to improve its products.
-- Budget: $5 in total (Simon, 2026-12-18). At $0.0032 per minute of audio the three probes cost about $0.10;
+- Budget: $5 in total (Simon, 2026-12-18). At $0.0032 per minute of audio the four probes cost about $0.60;
   synthesizing the German-English test conversation with Gemini TTS costs well under $1.
 - Audio (Simon, 2026-12-18):
   - AMI meeting EN2002a (35.7 min, English, table microphone array, timed transcript, CC BY 4.0) for the
@@ -238,6 +249,8 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
   1. A 14-minute diarized request: the real response shape, committed as the parser's fixture.
   2. A 16-minute diarized request: what is lost, whether speakers merge, and what `status` says.
   3. `custom_vocabulary` together with diarization: accepted or rejected.
+  4. Speaker linking on all of AMI EN2002a, in chunks with 8 s and with 30 s overlap: split and merged
+     speakers against the reference. About $0.25 per overlap setting.
 - Probe scripts live in `probes/`, are not part of the test suite, and record their results in
   `docs/probes/`. Audio is not committed; the result notes say where it came from and how to fetch it again.
 
