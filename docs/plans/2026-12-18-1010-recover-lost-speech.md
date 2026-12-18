@@ -3,7 +3,7 @@ kind: plan
 date: 2026-12-18
 code_repo: simon-buildcrew/mic-to-markdown
 code_sha: see the commit that last changed this file
-status: planned
+status: planned and reviewed; implementation next
 ---
 
 # Recovering speech that Gemini drops or refuses
@@ -30,18 +30,20 @@ middle of a chunk goes unnoticed. Simon decided on 2026-12-18:
 ## Terms
 
 - **Chunk:** a stretch of a session's audio of at most 840 s, sent in one request; consecutive chunks share the
-  overlap (`chunkOverlapSec`, default 60 s). `planChunks` in `src/core/wavHeader.ts` cuts them.
-- **Piece:** a stretch of one chunk sent as a request of its own. A piece is a `Chunk` value too, so encoding,
-  transcription and assembly treat it like any chunk.
+  overlap (`chunkOverlapSec`, default 60 s, allowed 0 to 120 s). `planChunks` in `src/core/wavHeader.ts` cuts
+  them.
+- **Piece:** a stretch of one chunk sent as a request of its own. A piece is a `Chunk` value, so encoding and
+  transcription treat it like any chunk.
 - **Silent span:** a stretch of more than `COVERAGE_GAP_SEC` (60 s) of a transcribed piece without a word:
   before the first word, between two words, or after the last.
 - **Refusal:** a `GeminiError` with status 400 whose response body has `error.code === "safety"`.
 
 ## What the plan rests on
 
-- Assembly works on any ordered list of `ChunkWords` whose neighbours overlap (`assembleTranscript`,
-  `keptWords`, `linkSpeakers` in `src/core/transcript.ts`). Two neighbours that do not overlap are handled
-  already: `overlapOf` returns null, nothing is cut, and the later piece's speakers get new labels.
+- Assembly (`assembleTranscript`, `keptWords`, `linkSpeakers` in `src/core/transcript.ts`) cuts and links only
+  between neighbouring entries of its list, and numbers links by list position. So the pieces of one chunk are
+  merged back into one `ChunkWords` for that chunk before assembly: the list keeps one entry per planned chunk,
+  and no entry overlaps any but its neighbours.
 - `gemini-transcribe-1` answers identical audio identically (five requests for the same first 14 minutes of
   AMI EN2002a; three repeats of the SBC045 chunk), so a piece must differ from the request it replaces.
 - The refusal body is `{"error":{"message":"…","code":"safety"}}` (SBC044 records in the private simon repo,
@@ -54,45 +56,56 @@ middle of a chunk goes unnoticed. Simon decided on 2026-12-18:
 
 - Returns the `Chunk` that holds the chunk's audio from `fromSec` to `toSec`, both seconds into the chunk,
   rounded to whole frames like `planChunks`.
-- `startSec` moves by `fromSec`; each range is trimmed by bytes, so `chunkBlob` of the piece is a byte-exact
-  slice of `chunkBlob` of the chunk after the header.
+- `startSec` moves by the rounded start; each range is trimmed by bytes, so `chunkBlob` of the piece is a
+  byte-exact slice of `chunkBlob` of the chunk after the header.
 - Ranges that fall outside are dropped; `chunkOffsetSec` and `wallStartSec` shift with the trim.
+- Word times of a piece become chunk times by adding `piece.startSec − chunk.startSec`, the rounded offset.
 
-### Recovery: `transcribePiece` in `pipeline.ts`
+### Linking two word lists: `linkPair` in `transcript.ts`
 
-`transcribeSession` calls it once per planned chunk, in place of the single encode-and-transcribe, and appends
-every piece it returns to the list given to `assembleTranscript`.
+- The vote and the elimination step inside `linkSpeakers` move into `linkPair(prev, cur, shared, policy)`:
+  it maps each speaker of `cur` to a speaker of `prev`, by words both lists hold at the same time inside the
+  `shared` stretches, or leaves it unmapped.
+- `linkSpeakers` calls it per neighbouring pair and behaves as before; its existing tests guard that.
 
-1. Encode and transcribe the piece.
+### Recovery: `recoverChunk` in `pipeline.ts`
+
+`transcribeSession` calls it once per planned chunk, in place of the single encode-and-transcribe. It returns
+one `ChunkWords` for the chunk, with every word in chunk time, plus notes.
+
+1. Encode and transcribe the piece (the whole chunk, at first).
 2. **Refused:**
-   - when the piece is at most `MIN_PIECE_SEC` (30 s) long, give up: no words, and a note "Gemini refused to
-     transcribe this part" for its stretch;
+   - when the piece is at most `MIN_PIECE_SEC` (30 s) long, or the chunk's extra requests have reached
+     `MAX_EXTRA_REQUESTS` (16), give up on it: no words, and a note "Gemini refused to transcribe this part"
+     for the piece's own stretch;
    - otherwise split it into two halves that overlap by `min(overlapSec, duration / 4)`, centred on the middle,
-     and recover each half the same way, left first.
-3. **Answered:** find its silent spans.
-   - None, or the piece was itself sent to fill a silent span: return it, with a note for each silent span
-     ("no words between …; the transcription may be incomplete").
-   - The whole piece is silent: return it with the existing note "has no words" and send nothing more. A mic
-     left running in an empty room is the common cause, and repeating an identical request returns the same.
-   - Otherwise, for each silent span `[g0, g1)`:
-     - keep the words before `g0` as piece A, `subChunk(piece, 0, g0)` (omitted when `g0` is within
-       `overlapSec` of the piece's start);
-     - send piece B, `subChunk(piece, max(0, g0 − overlapSec), min(end, g1 + overlapSec))`, so it overlaps A
-       and C by up to `overlapSec`;
-     - keep the words from `g1` on as piece C, `subChunk(piece, g1, end)`, with word times shifted by `−g1`
-       (omitted when `g1 + overlapSec` reaches the end).
-   - Several silent spans in one piece are handled left to right: C of one span is the piece the next span is
-     cut from.
-4. Piece B goes through the same steps 1 and 2, so a refused B is halved. Step 3 for B only notes its silent
-   spans; it is never re-sent, which bounds the requests.
+     recover each half the same way, left first, and merge the two results:
+     - the right half's speakers are mapped onto the left half's by `linkPair` over their overlap; an unmapped
+       speaker keeps its own id, prefixed with the half's start second so it cannot collide;
+     - the words are cut at the overlap as `keptWords` cuts two chunks;
+     - a half that was given up contributes nothing, and the other half's words stay whole.
+3. **Answered:** find its silent spans. For each one, left to right:
+   - piece B is `subChunk(piece, max(0, g0 − overlapSec), min(end, g1 + overlapSec))`, so it shares up to
+     `overlapSec` with the words on each side of the span;
+   - when B would be the whole piece, nothing is sent: the span gets a note. This covers a wholly silent chunk
+     and a chunk with only a few words near one end. A mic left running in an empty room is the usual cause;
+   - otherwise B is sent, through steps 1 and 2, so a refused B is halved. B's own silent spans are noted,
+     never re-sent, which bounds the requests;
+   - B's speakers are mapped onto the piece's by `linkPair` over the shared stretches; B's words inside
+     `[g0, g1)` are added to the piece's words; if B has none there, the span gets a note.
+4. The chunk's words are sorted by time and returned.
+
+`transcribeSession` keeps a chunk with no words in the assembly list, so link numbering keeps meaning planned
+chunks. `cutBetween` returns no cut when either side has no words, so a neighbour keeps its overlap words
+whole instead of losing the half beyond the overlap's middle.
 
 ### Notes and state
 
 - Notes go into the transcript at the wall-clock start of their stretch, as `warnings` do today.
-- A note's stretch is where no piece has words: for a refused piece, from the end of the piece before it to the
-  start of the piece after it.
-- Every file a noted stretch covers keeps the note in `errorMessage`, so the cleanup asks before deleting it, as
-  the coverage note does today.
+- A refused piece's note covers the piece's own stretch, and every file in that piece's ranges keeps the note in
+  `errorMessage`. Its neighbours may have heard part of that stretch, so the note can overstate the loss; it
+  errs towards the cleanup asking before deleting.
+- A silent span's note covers the span, and the files the span falls in keep it.
 - The existing coverage note is replaced by these notes; its constant `COVERAGE_GAP_SEC` stays the silent-span
   threshold.
 
@@ -104,34 +117,45 @@ every piece it returns to the list given to `assembleTranscript`.
 
 ## Bounds
 
-- Requests per chunk:
-  - one refused spot: each level sends two halves; halves shrink to 62.5% (half plus a quarter's overlap), so
-    840 s reaches 30 s after about 8 levels, about 16 extra requests (more when the refused spot sits in
-    the overlap of both halves);
+- Requests per chunk, at most `MAX_EXTRA_REQUESTS` (16) beyond the first:
+  - one refused spot: halves of 840 s are 450, 255, 157.5, 98.4, 61.5, 38.4 and 24 s long (half plus the
+    overlap, which is 60 s until a quarter of the piece is shorter), so 7 levels and about 14 requests;
+  - a refused stretch of several minutes refuses every small piece inside it; the cap stops it and the rest is
+    noted. Without a cap a wholly refused chunk would cost about 100 requests, a third of the free tier's 300
+    per day;
   - silent spans: one extra request per span, plus its halving if B is refused.
 - Audio sent: each piece B adds up to `2 × overlapSec` plus its span.
 
 ## Tests, written first
 
-- `wavHeader.test.ts`: `subChunk` of the whole chunk equals the chunk; two halves' blobs concatenate to the
-  chunk's blob minus the shared bytes; a piece across a file boundary keeps both ranges with shifted offsets.
+- `wavHeader.test.ts`: `subChunk` of the whole chunk equals the chunk; a piece across a file boundary keeps both
+  ranges with shifted offsets; a piece at an unrounded start begins on a whole frame.
 - `wavHeader.property.test.ts`: for random chunks and random `0 ≤ from < to ≤ duration`, the piece's blob bytes
   after the header equal the matching slice of the chunk's blob.
+- `transcript.test.ts`: `cutBetween` through `keptWords`: a chunk next to a word-less chunk keeps all its overlap
+  words (red today: the cut falls at the overlap's middle).
 - `geminiClient.test.ts`: a 400 with `code: "safety"` throws a `GeminiError` with `code` `safety` after one
-  attempt; a 400 with numeric `code` has no `code`.
-- `pipeline.test.ts`, with the existing fake transcriber:
-  - a fake that refuses any piece containing second 37 of the session yields a transcript, a note at the
-    refused stretch no longer than 30 s plus overlap, and every word outside it;
-  - a fake that stops hearing words after second 20 of the first chunk yields piece B's words in the transcript
-    and no note;
-  - the same fake with B silent too yields one note;
+  attempt (red today: no `code`).
+- `pipeline.test.ts`, with chunks of 300 s so a silent span fits, and a fake transcriber whose two speakers
+  alternate, whose speaker ids are renumbered per request, and whose clock is shifted per request, as in
+  `transcript.property.test.ts`:
+  - a fake that refuses any piece containing second 137 yields a transcript, a note no longer than 30 s plus
+    the overlap, and every word outside it, under two labels;
+  - a fake that stops hearing words after second 100 of the first chunk yields B's words and no note;
+  - the same fake with B silent too yields one note, and the next chunk's words are all kept;
   - a wholly silent chunk sends no extra request;
-  - a refused chunk no longer fails the session.
-- `pipeline.property.test.ts`: for random refused seconds and silent spans, timestamps never go backwards, no
-  word appears twice, and every second of the session is covered by a piece with words or by a note.
+  - a refused chunk no longer fails the session;
+  - a gap that starts within one overlap of the chunk's start, and one that ends within one overlap of its end.
+- `pipeline.property.test.ts`: for random refused seconds, silent spans and overlaps from 0 to 120 s, every
+  spoken word outside a noted stretch appears exactly once and in order, timestamps never go backwards, and the
+  request count stays within the bound.
+- Replay, a probe and not part of the suite: the recorded SBC045 responses (the chunk cut short at 6:52 and the
+  request for 1132 to 1620 s) through `recoverChunk` with a fake that returns them, scored with
+  `probes/score.ts` before and after. The records are CC BY-ND and stay private; the numbers go into the probe
+  note.
 
 ## Not in this plan
 
 - The 503 "high demand" answers seen in the AMI sweep: four attempts over about 14 s were not enough for 14 of
-  about 90 chunk requests. A longer retry window is a separate change.
+  96 chunk requests in the first pass. A longer retry window is a separate change.
 - Detecting silence from the audio itself, which would avoid re-sending a stretch that is really silent.
