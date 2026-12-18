@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import amiResponse from './fixtures/gemini-transcribe-ami-en2002a.json';
 import { GeminiError, base64, buildTranscriptionRequest, isRefusal, parseTranscription, transcribeChunk, type FetchFn } from '../src/core/geminiClient';
 
@@ -138,23 +138,89 @@ describe('transcribeChunk', () => {
     expect(new Headers(f.calls[0]!.init.headers).get('x-goog-api-key')).toBe('test-key');
   });
 
-  it('retries 429 and 5xx and network errors, at most 4 attempts in all', async () => {
+  it('retries 429, 5xx and network errors, and gives up after 20 attempts', async () => {
     const ok = fakeFetch([json(429, {}), json(503, {}), new TypeError('network'), json(200, DOC_EXAMPLE)]);
     await expect(transcribeChunk(new Uint8Array([1]), OPTS, ok.fetchFn)).resolves.toHaveLength(2);
     expect(ok.calls).toHaveLength(4);
 
-    const fail = fakeFetch([json(500, {}), json(500, {}), json(500, {}), json(500, {}), json(200, DOC_EXAMPLE)]);
-    await expect(transcribeChunk(new Uint8Array([1]), OPTS, fail.fetchFn)).rejects.toBeInstanceOf(GeminiError);
-    expect(fail.calls).toHaveLength(4);
+    const fail = fakeFetch([...Array.from({ length: 20 }, () => json(503, {})), json(200, DOC_EXAMPLE)]);
+    const err = await transcribeChunk(new Uint8Array([1]), OPTS, fail.fetchFn).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GeminiError);
+    expect((err as GeminiError).status).toBe(503);
+    expect(fail.calls).toHaveLength(20);
   });
 
-  it('waits longer before each retry', async () => {
-    const waits: number[] = [];
-    const f = fakeFetch([json(429, {}), json(429, {}), json(429, {}), json(200, DOC_EXAMPLE)]);
-    await transcribeChunk(new Uint8Array([1]), { ...OPTS, sleep: async (ms) => void waits.push(ms) }, f.fetchFn);
-    expect(waits).toHaveLength(3);
-    expect(waits[1]!).toBeGreaterThan(waits[0]!);
-    expect(waits[2]!).toBeGreaterThan(waits[1]!);
+  // 19 waits of 5 s doubling to a cap of 75 s add up to 1,200 s: with a 503 taking about 7 s to arrive, the
+  // 20 attempts span about 22 minutes, long enough to outlast the spells of 503s seen in the probes.
+  describe('with the jitter at zero', () => {
+    beforeEach(() => void vi.spyOn(Math, 'random').mockReturnValue(0));
+    afterEach(() => vi.restoreAllMocks());
+
+    it('waits 5 s, doubling up to 75 s, before each of 19 retries', async () => {
+      const waits: number[] = [];
+      const f = fakeFetch([...Array.from({ length: 19 }, () => json(503, {})), json(200, DOC_EXAMPLE)]);
+      await expect(transcribeChunk(new Uint8Array([1]), { ...OPTS, sleep: async (ms) => void waits.push(ms) }, f.fetchFn)).resolves.toHaveLength(2);
+      expect(waits).toEqual([5000, 10000, 20000, 40000, ...Array.from({ length: 15 }, () => 75000)]);
+      expect(waits.reduce((a, b) => a + b)).toBe(1_200_000);
+    });
+
+    it('makes only as many attempts as asked', async () => {
+      const waits: number[] = [];
+      const f = fakeFetch(Array.from({ length: 5 }, () => json(503, {})));
+      const err = await transcribeChunk(new Uint8Array([1]), { ...OPTS, maxAttempts: 4, sleep: async (ms) => void waits.push(ms) }, f.fetchFn).catch((e: unknown) => e);
+      expect((err as GeminiError).status).toBe(503);
+      expect(f.calls).toHaveLength(4);
+      expect(waits).toEqual([5000, 10000, 20000]);
+    });
+
+    // The shape of a quota error from the Gemini API: a RetryInfo detail, and the same delay in the message.
+    const quota = (delay: string) =>
+      json(429, {
+        error: {
+          code: 429,
+          message: `You exceeded your current quota. Please retry in ${delay}.`,
+          status: 'RESOURCE_EXHAUSTED',
+          details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: delay }],
+        },
+      });
+
+    it('waits as long as a 429 asks, when that is longer than the backoff', async () => {
+      const waits: number[] = [];
+      const f = fakeFetch([quota('37s'), json(200, DOC_EXAMPLE)]);
+      await transcribeChunk(new Uint8Array([1]), { ...OPTS, sleep: async (ms) => void waits.push(ms) }, f.fetchFn);
+      expect(waits).toEqual([37000]);
+    });
+
+    it('reads the delay from the message when the 429 has no RetryInfo', async () => {
+      const waits: number[] = [];
+      const f = fakeFetch([json(429, { error: { code: 429, message: 'Quota exceeded. Please retry in 12.5s.' } }), json(200, DOC_EXAMPLE)]);
+      await transcribeChunk(new Uint8Array([1]), { ...OPTS, sleep: async (ms) => void waits.push(ms) }, f.fetchFn);
+      expect(waits).toEqual([12500]);
+    });
+
+    // A delay of an hour is the daily quota: no wait inside a session ends it, and the next chunk would hit it too.
+    it('fails at once, as not transient, when a 429 asks for more than 10 minutes', async () => {
+      const f = fakeFetch([quota('3600s'), json(200, DOC_EXAMPLE)]);
+      const err = await transcribeChunk(new Uint8Array([1]), OPTS, f.fetchFn).catch((e: unknown) => e);
+      expect((err as GeminiError).status).toBe(429);
+      expect((err as GeminiError).transient).toBe(false);
+      expect(f.calls).toHaveLength(1);
+    });
+  });
+
+  // `transient` tells the pipeline whether a later request of the same audio may succeed: it then notes the
+  // stretch and goes on, and otherwise fails the session.
+  it.each([
+    { name: 'a 503 on every attempt', responses: () => Array.from({ length: 4 }, () => json(503, {})), transient: true },
+    { name: 'a network error on every attempt', responses: () => Array.from({ length: 4 }, () => new TypeError('network')), transient: true },
+    { name: 'an unreadable body on every attempt', responses: () => Array.from({ length: 4 }, () => new Response('{"st', { status: 200 })), transient: true },
+    { name: 'a 400', responses: () => [json(400, { error: { code: 400, message: 'Invalid audio' } })], transient: false },
+    { name: 'an answer that is not completed', responses: () => [json(200, { status: 'failed' })], transient: false },
+  ])('marks $name as transient: $transient', async ({ responses, transient }) => {
+    const f = fakeFetch(responses());
+    const err = await transcribeChunk(new Uint8Array([1]), { ...OPTS, maxAttempts: 4 }, f.fetchFn).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(GeminiError);
+    expect((err as GeminiError).transient).toBe(transient);
   });
 
   it('fails at once on a 400 and carries the API message', async () => {
@@ -206,7 +272,7 @@ describe('transcribeChunk', () => {
       return json(503, {});
     };
     const t0 = Date.now();
-    // The real wait: the first backoff is at least 2 s.
+    // The real wait: the first backoff is at least 5 s.
     await expect(transcribeChunk(new Uint8Array([1]), { apiKey: 'k', signal: controller.signal }, fetchFn)).rejects.toThrow(/abort/i);
     expect(Date.now() - t0).toBeLessThan(500);
   });

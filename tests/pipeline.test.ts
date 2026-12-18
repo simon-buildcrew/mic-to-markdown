@@ -248,7 +248,10 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
     const t = await run({ drop: () => [470, 800] });
     // One extra request, for the end of the chunk at 240 s; none for the two silent chunks.
     expect(t.requests.filter((r) => !isFullChunk(r) && r.startSec + r.durationSec !== 800)).toHaveLength(1);
-    expect(t.requests.filter((r) => r.startSec >= 480)).toEqual([{ startSec: 480, durationSec: 300 }, { startSec: 720, durationSec: 80 }]);
+    expect(t.requests.filter((r) => r.startSec >= 480)).toEqual([
+      { startSec: 480, durationSec: 300, maxAttempts: 20 },
+      { startSec: 720, durationSec: 80, maxAttempts: 20 },
+    ]);
   });
 
   it('fills a stretch that starts just after the chunk does', async () => {
@@ -291,6 +294,60 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
     expect(t.notes[0]!.fromSec).toBeGreaterThanOrEqual(328);
     expect(t.notes[0]!.toSec).toBeLessThanOrEqual(542);
     expect(t.words.map((w) => w.sec)).toEqual([...spoken(0, 330), ...spoken(480, 800)]);
+  });
+
+  // Chunks at 0, 240, 480 and 720 s. The chunk at 240 s alone hears 300-480 s; its neighbours keep the
+  // overlaps they share with it, so only that stretch is missing.
+  it('writes the transcript when a chunk gets no answer, and notes only what its neighbours did not hear', async () => {
+    const t = await run({ fail: (r) => (r.startSec === 240 && isFullChunk(r) ? 503 : undefined) });
+    expect(t.words.map((w) => w.sec)).toEqual([...spoken(0, 300), ...spoken(480, 800)]);
+    expect(t.notes).toEqual([{ fromSec: 300, toSec: 480, text: 'Gemini did not answer for the next 180 s (HTTP 503); that part is missing.' }]);
+    // 300-480 s lies in both files: f0 holds 0-400 s, f1 400-800 s.
+    expect(t.state().files['f0_orig.wav']!.errorMessage).toMatch(/did not answer/);
+    expect(t.state().files['f1_orig.wav']!.errorMessage).toMatch(/did not answer/);
+  });
+
+  it('notes a first chunk without an answer from the start up to where the second chunk begins', async () => {
+    const t = await run({ fail: (r) => (r.startSec === 0 && isFullChunk(r) ? 503 : undefined) });
+    expect(t.notes).toEqual([{ fromSec: 0, toSec: 240, text: expect.stringMatching(/^Gemini did not answer for the next 240 s/) }]);
+    expect(t.words.map((w) => w.sec)).toEqual(spoken(240, 800));
+  });
+
+  it('notes only the unheard stretch of a chunk answered without words', async () => {
+    const t = await run({ drop: (r) => (isFullChunk(r) && r.startSec === 240 ? [240, 540] : undefined) });
+    expect(t.notes).toEqual([{ fromSec: 300, toSec: 480, text: expect.stringMatching(/^chunk 2 has no words for the next 180 s/) }]);
+    expect(t.words.map((w) => w.sec)).toEqual([...spoken(0, 300), ...spoken(480, 800)]);
+  });
+
+  it('gives the first request of a chunk 20 attempts and each further request 4', async () => {
+    const t = await run({ drop: (r) => (isFullChunk(r) && r.startSec === 240 ? [330, 540] : undefined) });
+    const first = t.requests.filter(isFullChunk);
+    // The planned chunks are the three full ones and the last, 720-800 s.
+    const further = t.requests.filter((r) => !isFullChunk(r) && r.startSec !== 720);
+    expect(first.map((r) => r.maxAttempts)).toEqual([20, 20, 20]);
+    expect(further.length).toBeGreaterThan(0);
+    expect(further.every((r) => r.maxAttempts === 4)).toBe(true);
+  });
+
+  // A 400 that is not a refusal would fail again for any request of the same audio, so a note would hide a bug.
+  it('still fails the session when the first request of a chunk fails with an error that is not transient', async () => {
+    const c = conversation(SET, { fail: (r) => (r.startSec === 240 && isFullChunk(r) ? 400 : undefined) });
+    await expect(transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm' })).rejects.toThrow(/400/);
+    expect(c.state().sessions).toEqual({});
+  });
+
+  it('stops with the abort, writing nothing, when cancelled while a chunk gets no answer', async () => {
+    const controller = new AbortController();
+    const c = conversation(SET, {
+      fail: (r) => {
+        if (r.startSec !== 240) return undefined;
+        controller.abort();
+        return 503;
+      },
+    });
+    await expect(transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm', signal: controller.signal })).rejects.toThrow(/abort/i);
+    expect(c.transcript()).toBeUndefined();
+    expect(c.state().sessions).toEqual({});
   });
 
   it('stops at 16 extra requests for a chunk Gemini refuses throughout, and notes what is left', async () => {

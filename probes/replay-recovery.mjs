@@ -23,7 +23,7 @@ if (!trnPath || !runDir || chunkArg === undefined) {
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
 try {
   const { parseSbcTrn } = await server.ssrLoadModule('/probes/score.ts');
-  const { recoverChunk } = await server.ssrLoadModule('/src/core/pipeline.ts');
+  const { recoverChunk, notesOf } = await server.ssrLoadModule('/src/core/pipeline.ts');
   const { GeminiError } = await server.ssrLoadModule('/src/core/geminiClient.ts');
 
   const load = (dir, n = 0) => JSON.parse(readFileSync(`${dir}/chunk-${n}.json`, 'utf8'));
@@ -66,7 +66,8 @@ try {
     },
   };
   const blobs = new Map(chunk.ranges.map((r) => [r.name, new Blob([new Uint8Array(r.endByte)])]));
-  const { cw, gaps } = await recoverChunk(chunk, Number(chunkArg), { blobs, overlapSec: Number(process.env.OVERLAP_SEC ?? 60), deps, policy: 'generous' });
+  const { cw, holes } = await recoverChunk(chunk, { blobs, overlapSec: Number(process.env.OVERLAP_SEC ?? 60), deps, policy: 'generous' });
+  const gaps = notesOf(chunk, Number(chunkArg), cw.words.length === 0, holes);
 
   console.log(
     JSON.stringify(

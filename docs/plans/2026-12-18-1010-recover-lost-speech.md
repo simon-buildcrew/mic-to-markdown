@@ -109,9 +109,10 @@ one `ChunkWords` for the chunk, with every word in chunk time, plus notes.
      clocks differ by a fraction of a second, so the word just after the span can fall inside it on B's clock;
      with no overlap the word would appear twice;
    - B's speakers that no link mapped go into `mayRepeat`.
-4. **Failed:** a further request that Gemini fails after the client's retries (503, 429) is treated like a
-   piece given up: no words, and a note "Gemini did not answer for the next N s (HTTP 503)". Only the chunk's
-   first request fails the session.
+4. **Failed:** a request that Gemini fails after the client's retries (503, 429, the network) is treated like a
+   piece given up: no words, and a note "Gemini did not answer for the next N s (HTTP 503)". For the chunk's
+   first request the note covers what its neighbours did not hear; any other error on it fails the session.
+   The retries are in `2026-12-18-1305-retry-high-demand.md`.
 5. The chunk's words are sorted by time and returned. Its notes are put on the chunk's clock, and notes of one
    kind that overlap or touch become one: the two halves of a refused piece overlap, so their refused ends
    would otherwise give two notes for one spot.
@@ -204,5 +205,5 @@ words and a chunk or half whose edge piece Gemini refused.
 ## Not in this plan
 
 - The 503 "high demand" answers seen in the AMI sweep: four attempts over about 14 s were not enough for 14 of
-  96 chunk requests in the first pass. A longer retry window is a separate change.
+  96 chunk requests in the first pass. The longer retries are in `2026-12-18-1305-retry-high-demand.md`.
 - Detecting silence from the audio itself, which would avoid re-sending a stretch that is really silent.

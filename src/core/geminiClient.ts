@@ -10,10 +10,20 @@ export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
 export const TRANSCRIBE_MODEL = 'gemini-transcribe-1';
 const ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/interactions';
 
-/** Attempts in all, the first included. 429, 5xx and network errors are retried; any other error is not. */
-const MAX_ATTEMPTS = 4;
-/** The wait before the first retry; each later wait doubles, plus up to a second of jitter. */
-const BACKOFF_BASE_MS = 2000;
+/**
+ * Attempts in all, the first included, unless the caller asks for fewer. 429, 5xx, network errors and an
+ * unreadable body are retried; any other error is not. gemini-transcribe-1 answers 503 "high demand" to about
+ * 45% of attempts, in spells of several minutes, so the retries are spread over about 20 minutes.
+ */
+export const MAX_ATTEMPTS = 20;
+/** The wait before the first retry; each later wait doubles up to MAX_BACKOFF_MS, plus up to a second of jitter. */
+const BACKOFF_BASE_MS = 5000;
+const MAX_BACKOFF_MS = 75_000;
+/**
+ * A 429 that asks for a longer wait than this is a daily quota: no wait inside a session ends it, so it is not
+ * retried.
+ */
+const MAX_SERVER_DELAY_MS = 10 * 60_000;
 
 export class GeminiError extends Error {
   constructor(
@@ -22,6 +32,11 @@ export class GeminiError extends Error {
     readonly status?: number,
     /** `error.code` of the response body when it is a word, such as `safety`; numeric codes repeat the status. */
     readonly code?: string,
+    /**
+     * The request failed for reasons of the moment (503, 429, the network) on every attempt, so a later request
+     * of the same audio may succeed. False when the request or its answer is at fault, or a quota is used up.
+     */
+    readonly transient = false,
   ) {
     super(message);
   }
@@ -108,18 +123,32 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
 
 const retryable = (status: number) => status === 429 || status >= 500;
 
+/**
+ * The wait an error response asks for, in ms: a `RetryInfo` detail's `retryDelay` such as "37s", or else
+ * "retry in 37s" in the message, as the Gemini API's quota errors carry.
+ */
+function serverDelayMs(error: { message?: string; details?: { '@type'?: string; retryDelay?: string }[] } | undefined): number | undefined {
+  const info = error?.details?.find((d) => d['@type']?.endsWith('RetryInfo'))?.retryDelay;
+  const m = (info && /^(\d+(?:\.\d+)?)s$/.exec(info)) || /retry in (\d+(?:\.\d+)?)s/i.exec(error?.message ?? '');
+  return m ? Number(m[1]) * 1000 : undefined;
+}
+
 export async function transcribeChunk(
   mp3: Uint8Array,
-  opts: TranscriptionOptions & { apiKey: string; signal?: AbortSignal; sleep?: (ms: number) => Promise<void> },
+  opts: TranscriptionOptions & { apiKey: string; signal?: AbortSignal; sleep?: (ms: number) => Promise<void>; maxAttempts?: number },
   fetchFn: FetchFn,
 ): Promise<Word[]> {
-  const { signal } = opts;
+  const { signal, maxAttempts = MAX_ATTEMPTS } = opts;
   const sleep = opts.sleep ?? ((ms: number) => wait(ms, signal));
   const body = JSON.stringify(buildTranscriptionRequest(mp3, opts));
   let lastError: GeminiError | undefined;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+  /** The wait the last error response asked for. */
+  let asked: number | undefined;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt > 0) {
-      await sleep(BACKOFF_BASE_MS * 2 ** (attempt - 1) + Math.random() * 1000);
+      const backoff = Math.min(BACKOFF_BASE_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS) + Math.random() * 1000;
+      await sleep(Math.max(backoff, asked ?? 0));
+      asked = undefined;
     }
     signal?.throwIfAborted();
     let res: Response;
@@ -132,7 +161,7 @@ export async function transcribeChunk(
       });
     } catch (e) {
       if (signal?.aborted) throw signal.reason;
-      lastError = new GeminiError(`network error: ${String(e)}`);
+      lastError = new GeminiError(`network error: ${String(e)}`, undefined, undefined, true);
       continue;
     }
     if (res.ok) {
@@ -142,24 +171,26 @@ export async function transcribeChunk(
       } catch (e) {
         if (signal?.aborted) throw signal.reason;
         // A body cut off mid-transfer: a network failure, retried like one.
-        lastError = new GeminiError(`unreadable response body: ${String(e)}`, res.status);
+        lastError = new GeminiError(`unreadable response body: ${String(e)}`, res.status, undefined, true);
         continue;
       }
       return parseTranscription(body);
     }
-    const { detail, code } = await res.text().then(
+    const { detail, code, delay } = await res.text().then(
       (t) => {
         try {
-          const error = (JSON.parse(t) as { error?: { message?: string; code?: unknown } }).error;
-          return { detail: error?.message ?? t, code: typeof error?.code === 'string' ? error.code : undefined };
+          const error = (JSON.parse(t) as { error?: Parameters<typeof serverDelayMs>[0] & { code?: unknown } }).error;
+          return { detail: error?.message ?? t, code: typeof error?.code === 'string' ? error.code : undefined, delay: serverDelayMs(error) };
         } catch {
-          return { detail: t, code: undefined };
+          return { detail: t, code: undefined, delay: undefined };
         }
       },
-      () => ({ detail: '', code: undefined }),
+      () => ({ detail: '', code: undefined, delay: undefined }),
     );
-    lastError = new GeminiError(`Gemini API ${res.status}: ${detail}`, res.status, code);
-    if (!retryable(res.status)) throw lastError;
+    const again = retryable(res.status) && (delay ?? 0) <= MAX_SERVER_DELAY_MS;
+    lastError = new GeminiError(`Gemini API ${res.status}: ${detail}`, res.status, code, again);
+    if (!again) throw lastError;
+    asked = delay;
   }
   throw lastError!;
 }

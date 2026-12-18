@@ -3,7 +3,7 @@ kind: plan
 date: 2026-12-18
 code_repo: simon-buildcrew/mic-to-markdown
 code_sha: see the commit that last changed this file
-status: planned and reviewed; implementation next
+status: implemented
 ---
 
 # Retrying Gemini's "high demand" answers for longer
@@ -80,7 +80,7 @@ What the records show (`docs/probes/2026-12-18*/**/chunk-N.json`, field `respons
   the stretch between the previous chunk's end and the next chunk's start, where those have words. A
   14-minute chunk with 60 s overlaps gets a note of 12 minutes: "Gemini did not answer for the next 720 s
   (HTTP 503); that part is missing."
-- The same cut applies to a chunk refused throughout.
+- The same cut applies to every chunk without words: one refused throughout, or one answered without words.
 - The files the note falls in keep it in `errorMessage`, so the cleanup asks before deleting them. Running the
   session again needs the existing transcript overwritten (`TranscriptExistsError`, as today).
 - An error that is not retryable on the first request (a 400 that is not a refusal, an answer that cannot be
@@ -110,9 +110,12 @@ What the records show (`docs/probes/2026-12-18*/**/chunk-N.json`, field `respons
   - the first request of the second chunk fails with 503: the transcript is written, every word of the other
     chunks is in it, and one note covers the stretch between the neighbours' ends with its length in seconds;
   - the first chunk's first request fails: the note starts at 0 s and ends where the second chunk starts;
+  - a chunk answered without words gets its note cut the same way;
   - a chunk's first request is sent with `maxAttempts` 20 and a further request with 4;
   - a 400 without code `safety` on a first request still rejects the session;
   - cancelling while a first request fails rejects with the abort, and nothing is written.
+- `pipeline.property.test.ts`: one planned chunk may get no answer at all; every spoken word is still in the
+  transcript or inside a note.
 
 ## Docs
 

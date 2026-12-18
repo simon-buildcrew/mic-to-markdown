@@ -10,21 +10,24 @@ const CHUNK_SEC = 300;
 // A recording loses speech in the two ways Gemini was seen to: refused seconds, which every request holding
 // them is refused for, and one planned chunk's request leaving out a stretch of at least 70 s that any other
 // request hears. Pauses of 4 to 30 s, where nobody speaks, can leave the short overlap of two halves silent.
+// One planned chunk may get no answer at all, as when every attempt is answered 503.
 const faults = fc
   .record({
     overlapSec: fc.integer({ min: 0, max: 120 }),
     refusedSecs: fc.array(fc.integer({ min: 0, max: 799 }), { maxLength: 2 }),
     pauses: fc.array(fc.tuple(fc.integer({ min: 0, max: 780 }), fc.integer({ min: 4, max: 30 })), { maxLength: 6 }),
     drop: fc.option(fc.record({ chunk: fc.nat(), at: fc.double({ min: 0, max: 1, noNaN: true }), len: fc.integer({ min: 70, max: 250 }) })),
+    failed: fc.option(fc.nat()),
   })
-  .map(({ overlapSec, refusedSecs, pauses, drop }) => {
+  .map(({ overlapSec, refusedSecs, pauses, drop, failed }) => {
     const segs = sessionOf(FILES).files.map((f, i) => ({ name: f.name, format: f.header, dataOffset: f.header.dataOffset, dataSize: f.header.dataSize, wallStartSec: i * 400 }));
     const chunks = planChunks(segs, CHUNK_SEC, overlapSec).filter((c) => c.durationSec >= 70);
     const c = drop ? chunks[drop.chunk % chunks.length]! : undefined;
     const len = c && drop ? Math.min(drop.len, c.durationSec) : 0;
     const from = c && drop ? Math.round(c.startSec + drop.at * (c.durationSec - len)) : 0;
     const planned = planChunks(segs, CHUNK_SEC, overlapSec).map((x) => ({ startSec: x.startSec, durationSec: x.durationSec }));
-    return { overlapSec, refusedSecs, pauses: pauses.map(([a, len]) => [a, a + len] as [number, number]), planned, chunkStart: c?.startSec, chunkDur: c?.durationSec, dropped: [from, from + len] as [number, number] };
+    const failedChunk = failed === null ? undefined : planned[failed % planned.length];
+    return { overlapSec, refusedSecs, pauses: pauses.map(([a, len]) => [a, a + len] as [number, number]), planned, chunkStart: c?.startSec, chunkDur: c?.durationSec, dropped: [from, from + len] as [number, number], failedChunk };
   });
 
 describe('transcribeSession recovery properties', () => {
@@ -36,6 +39,7 @@ describe('transcribeSession recovery properties', () => {
           refusedSecs: f.refusedSecs,
           pauses: f.pauses,
           drop: (r) => (r.startSec === f.chunkStart && r.durationSec === f.chunkDur ? f.dropped : undefined),
+          fail: (r) => (r.startSec === f.failedChunk?.startSec && r.durationSec === f.failedChunk.durationSec ? 503 : undefined),
         });
         await transcribeSession(sessionOf(FILES), settings, c.deps, { policy: 'generous', model: 'm' });
         const { words, notes } = readTranscript(c.transcript());

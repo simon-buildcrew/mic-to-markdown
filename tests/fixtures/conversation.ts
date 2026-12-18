@@ -36,7 +36,10 @@ export interface ConversationFaults {
   drop?: (request: { startSec: number; durationSec: number }) => [number, number] | undefined;
   /** Stretches of session audio, [from, to), where nobody speaks. */
   pauses?: [number, number][];
-  /** For a request, the HTTP status Gemini fails it with after its retries, such as 503. */
+  /**
+   * For a request, the HTTP status Gemini fails it with after its retries, such as 503. 429 and 5xx fail as
+   * transient, as the client marks them.
+   */
   fail?: (request: { startSec: number; durationSec: number }) => number | undefined;
 }
 
@@ -44,7 +47,7 @@ export interface ConversationFaults {
 export const spokenAt = (sec: number, pauses: [number, number][] = []) => !pauses.some(([a, b]) => sec >= a && sec < b);
 
 export function conversation(settings: Settings, faults: ConversationFaults = {}) {
-  const requests: { startSec: number; durationSec: number }[] = [];
+  const requests: { startSec: number; durationSec: number; maxAttempts?: number }[] = [];
   const written = new Map<string, string>();
   let state: State = { schemaVersion: 1, updatedAt: '2026-12-11T00:00:00.000Z', settings, files: {}, sessions: {} };
   const store: StateStore = {
@@ -55,15 +58,15 @@ export function conversation(settings: Settings, faults: ConversationFaults = {}
   };
   const deps: PipelineDeps = {
     encode: async () => new Uint8Array([1]),
-    transcribe: async (_mp3, chunk: Chunk) => {
+    transcribe: async (_mp3, chunk: Chunk, _signal, opts) => {
       const n = requests.length;
       const end = chunk.startSec + chunk.durationSec;
-      requests.push({ startSec: chunk.startSec, durationSec: chunk.durationSec });
+      requests.push({ startSec: chunk.startSec, durationSec: chunk.durationSec, maxAttempts: opts?.maxAttempts });
       if ((faults.refusedSecs ?? []).some((s) => s >= chunk.startSec && s < end)) {
         throw new GeminiError('Gemini API 400: The model output could not be generated.', 400, 'safety');
       }
       const status = faults.fail?.({ startSec: chunk.startSec, durationSec: chunk.durationSec });
-      if (status) throw new GeminiError(`Gemini API ${status}: high demand`, status);
+      if (status) throw new GeminiError(`Gemini API ${status}: high demand`, status, undefined, status === 429 || status >= 500);
       const dropped = faults.drop?.({ startSec: chunk.startSec, durationSec: chunk.durationSec });
       const shift = (n % 3) * 0.1;
       const words: Word[] = [];
