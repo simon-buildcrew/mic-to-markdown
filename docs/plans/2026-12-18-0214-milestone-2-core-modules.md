@@ -281,7 +281,11 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
   synthesizing the German-English test conversation with Gemini TTS costs well under $1.
 - Audio (Simon, 2026-12-18):
   - AMI meeting EN2002a (35.7 min, English, table microphone array, timed transcript, CC BY 4.0) for the
-    cut-off probe and speaker separation;
+    cut-off probe and speaker separation. File: `EN2002a.Array1-01.wav` from
+    https://groups.inf.ed.ac.uk/ami/AMICorpusMirror/amicorpus/EN2002a/audio/ (16 kHz, 16-bit, mono, 2142.7 s,
+    sha256 `6c0644431679e59adc70129f2ba6c2fb737fa731cf1ffe8a033cd7f0c441170e`); the mirror answers 503 for long
+    stretches, so retry. A dry run (no API call) plans 3 chunks and encodes the first 14 minutes in 1.2 s to
+    6,721,101 bytes;
   - a three-speaker German-English conversation spoken by Gemini TTS, from a script written for it, for
     language mixing.
 - Probes:
