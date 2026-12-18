@@ -1590,12 +1590,12 @@
     "cautious": {
       "wrongLinks": 0,
       "splitPersons": 2,
-      "speakerErrorRate": 0.003289473684210526,
-      "speakerErrorRateChunkOracle": 0.003289473684210526,
+      "speakerErrorRate": 0.0032102728731942215,
+      "speakerErrorRateChunkOracle": 0.0032102728731942215,
       "labels": 4,
       "people": 2,
-      "wordsMatched": 3648,
-      "wordsKept": 4217,
+      "wordsMatched": 3738,
+      "wordsKept": 4315,
       "links": [
         {
           "chunkIndex": 1,
@@ -1649,12 +1649,12 @@
     "generous": {
       "wrongLinks": 0,
       "splitPersons": 2,
-      "speakerErrorRate": 0.003289473684210526,
-      "speakerErrorRateChunkOracle": 0.003289473684210526,
+      "speakerErrorRate": 0.0032102728731942215,
+      "speakerErrorRateChunkOracle": 0.0032102728731942215,
       "labels": 4,
       "people": 2,
-      "wordsMatched": 3648,
-      "wordsKept": 4217,
+      "wordsMatched": 3738,
+      "wordsKept": 4315,
       "links": [
         {
           "chunkIndex": 1,
@@ -1708,12 +1708,12 @@
     "cautiousMin5": {
       "wrongLinks": 0,
       "splitPersons": 2,
-      "speakerErrorRate": 0.003289473684210526,
-      "speakerErrorRateChunkOracle": 0.003289473684210526,
+      "speakerErrorRate": 0.0032102728731942215,
+      "speakerErrorRateChunkOracle": 0.0032102728731942215,
       "labels": 4,
       "people": 2,
-      "wordsMatched": 3648,
-      "wordsKept": 4217,
+      "wordsMatched": 3738,
+      "wordsKept": 4315,
       "links": [
         {
           "chunkIndex": 1,
