@@ -3,7 +3,7 @@ kind: plan
 date: 2026-12-18
 code_repo: simon-buildcrew/mic-to-markdown
 code_sha: see the commit that last changed this file
-status: modules built; probes and implementation review pending
+status: modules built and reviewed; live probes pending (Google Cloud login, AMI audio download)
 ---
 
 # Milestone 2: the core modules, test-first
