@@ -14,6 +14,37 @@ if (!wordsDir || runs.length === 0) {
   process.exit(2);
 }
 
+/** A label's 14-minute windows, so a long request can be compared with a 14-minute one on the same minutes. */
+const WINDOW_SEC = 840;
+
+/**
+ * For a run sent as one request:
+ * - labelPersons: per Gemini speaker label, how many matched words each true person said, which shows labels
+ *   that hold two people or almost nothing;
+ * - speakerErrorByWindow: the speaker error per WINDOW_SEC of audio, each label mapped to its true person by
+ *   majority over the whole request, as the transcript shows it.
+ */
+function oneRequest({ chunk, words }, truth) {
+  const matched = words
+    .map((w) => ({ label: w.speaker, sec: chunk.startSec + w.startSec, person: truth(w.text, chunk.startSec + w.startSec) }))
+    .filter((m) => m.person !== undefined);
+  const labelPersons = {};
+  for (const m of matched) {
+    labelPersons[m.label] ??= {};
+    labelPersons[m.label][m.person] = (labelPersons[m.label][m.person] ?? 0) + 1;
+  }
+  const owner = Object.fromEntries(
+    Object.entries(labelPersons).map(([label, counts]) => [label, Object.entries(counts).sort((a, b) => b[1] - a[1])[0][0]]),
+  );
+  const speakerErrorByWindow = [];
+  for (let from = chunk.startSec; from < chunk.startSec + chunk.durationSec; from += WINDOW_SEC) {
+    const inWindow = matched.filter((m) => m.sec >= from && m.sec < from + WINDOW_SEC);
+    const wrong = inWindow.filter((m) => owner[m.label] !== m.person).length;
+    speakerErrorByWindow.push({ fromSec: from, toSec: Math.min(from + WINDOW_SEC, chunk.startSec + chunk.durationSec), rate: inWindow.length ? wrong / inWindow.length : 0, words: inWindow.length });
+  }
+  return { labelPersons, speakerErrorByWindow };
+}
+
 const server = await createServer({ server: { middlewareMode: true }, appType: 'custom', logLevel: 'error' });
 try {
   const { parseAmiWords, wordTruth, scoreLinking } = await server.ssrLoadModule('/probes/score.ts');
@@ -37,8 +68,9 @@ try {
       speakerErrorPerChunk: chunks.map((c) => ({
         fromSec: c.chunk.startSec,
         toSec: c.chunk.startSec + c.chunk.durationSec,
-        rate: scoreLinking([c], truth, 'cautious').wordErrorRateChunkOracle,
+        rate: scoreLinking([c], truth, 'cautious').speakerErrorRateChunkOracle,
       })),
+      ...(chunks.length === 1 ? oneRequest(chunks[0], truth) : {}),
       cautious: scoreLinking(chunks, truth, 'cautious'),
       generous: scoreLinking(chunks, truth, 'generous'),
     };

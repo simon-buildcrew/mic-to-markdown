@@ -1,9 +1,9 @@
 // Scores speaker linking against a reference that says who said each word, as AMI's manual transcripts do.
 //
 // Gemini's own diarization errors and the linking's errors are told apart:
-// - wordErrorRateChunkOracle: each chunk's speakers mapped to their true person by majority, the best any
+// - speakerErrorRateChunkOracle: each chunk's speakers mapped to their true person by majority, the best any
 //   linking could do with Gemini's per-chunk speakers;
-// - wordErrorRate: each session label mapped to its true person by majority, what the transcript shows.
+// - speakerErrorRate: each session label mapped to its true person by majority, what the transcript shows.
 // The difference is what the linking adds.
 
 import { keptWords, linkSpeakers, toWall, type ChunkWords, type LinkPolicy, type Word } from '../src/core/transcript';
@@ -105,8 +105,8 @@ export function scoreLinking(chunks: ChunkWords[], truthOf: Truth, policy: LinkP
     wrongLinks,
     /** Over all people: the labels each one ended up with, beyond the first. */
     splitPersons: [...labelsPerPerson.values()].reduce((s, n) => s + n - 1, 0),
-    wordErrorRate: rate(matched.filter((k) => labelPerson.get(k.label) !== k.truth).length),
-    wordErrorRateChunkOracle: rate(matched.filter((k) => k.chunkPerson !== k.truth).length),
+    speakerErrorRate: rate(matched.filter((k) => labelPerson.get(k.label) !== k.truth).length),
+    speakerErrorRateChunkOracle: rate(matched.filter((k) => k.chunkPerson !== k.truth).length),
     labels: labelPerson.size,
     people: labelsPerPerson.size,
     wordsMatched: matched.length,

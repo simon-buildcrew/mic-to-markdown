@@ -55,8 +55,8 @@ describe('scoreLinking', () => {
     const s = scoreLinking(chunks, wordTruth(ref), 'cautious');
     expect(s.wrongLinks).toBe(0);
     expect(s.splitPersons).toBe(0);
-    expect(s.wordErrorRate).toBe(0);
-    expect(s.wordErrorRateChunkOracle).toBe(0);
+    expect(s.speakerErrorRate).toBe(0);
+    expect(s.speakerErrorRateChunkOracle).toBe(0);
   });
 
   it('counts a wrong link and the words it mislabels when Gemini swaps two people only inside the overlap', () => {
@@ -66,9 +66,9 @@ describe('scoreLinking', () => {
     const chunks = [heard(c0, ref, { A: 'spk:0', B: 'spk:1' }), swapped];
     const s = scoreLinking(chunks, wordTruth(ref), 'cautious');
     expect(s.wrongLinks).toBe(2);
-    expect(s.wordErrorRate).toBeGreaterThan(0.4);
+    expect(s.speakerErrorRate).toBeGreaterThan(0.4);
     // The words outside the overlap are right within each chunk, so a perfect per-chunk mapping gets them.
-    expect(s.wordErrorRateChunkOracle).toBeLessThan(0.1);
+    expect(s.speakerErrorRateChunkOracle).toBeLessThan(0.1);
   });
 
   it('counts a split person when a speaker has no overlap words and the cautious policy gives a new label', () => {

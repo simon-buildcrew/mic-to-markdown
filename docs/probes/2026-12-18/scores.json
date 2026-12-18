@@ -12,11 +12,42 @@
         "rate": 0.03508771929824561
       }
     ],
+    "labelPersons": {
+      "spk:0": {
+        "A": 23,
+        "D": 339,
+        "C": 2
+      },
+      "spk:1": {
+        "D": 6,
+        "C": 992,
+        "B": 19,
+        "A": 5
+      },
+      "spk:2": {
+        "B": 2,
+        "A": 446,
+        "D": 3
+      },
+      "spk:3": {
+        "B": 203,
+        "C": 11,
+        "A": 1
+      }
+    },
+    "speakerErrorByWindow": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.03508771929824561,
+        "words": 2052
+      }
+    ],
     "cautious": {
       "wrongLinks": 0,
       "splitPersons": 0,
-      "wordErrorRate": 0.03508771929824561,
-      "wordErrorRateChunkOracle": 0.03508771929824561,
+      "speakerErrorRate": 0.03508771929824561,
+      "speakerErrorRateChunkOracle": 0.03508771929824561,
       "labels": 4,
       "people": 4,
       "wordsMatched": 2052,
@@ -25,8 +56,8 @@
     "generous": {
       "wrongLinks": 0,
       "splitPersons": 0,
-      "wordErrorRate": 0.03508771929824561,
-      "wordErrorRateChunkOracle": 0.03508771929824561,
+      "speakerErrorRate": 0.03508771929824561,
+      "speakerErrorRateChunkOracle": 0.03508771929824561,
       "labels": 4,
       "people": 4,
       "wordsMatched": 2052,
@@ -45,11 +76,50 @@
         "rate": 0.036926994906621394
       }
     ],
+    "labelPersons": {
+      "spk:0": {
+        "A": 539,
+        "D": 6,
+        "B": 2,
+        "C": 17
+      },
+      "spk:1": {
+        "D": 6,
+        "C": 1068,
+        "B": 26,
+        "A": 7
+      },
+      "spk:2": {
+        "B": 1,
+        "D": 394,
+        "C": 2,
+        "A": 5
+      },
+      "spk:3": {
+        "B": 268,
+        "C": 14,
+        "A": 1
+      }
+    },
+    "speakerErrorByWindow": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.03653190452995616,
+        "words": 2053
+      },
+      {
+        "fromSec": 840,
+        "toSec": 960,
+        "rate": 0.039603960396039604,
+        "words": 303
+      }
+    ],
     "cautious": {
       "wrongLinks": 0,
       "splitPersons": 0,
-      "wordErrorRate": 0.036926994906621394,
-      "wordErrorRateChunkOracle": 0.036926994906621394,
+      "speakerErrorRate": 0.036926994906621394,
+      "speakerErrorRateChunkOracle": 0.036926994906621394,
       "labels": 4,
       "people": 4,
       "wordsMatched": 2356,
@@ -58,8 +128,8 @@
     "generous": {
       "wrongLinks": 0,
       "splitPersons": 0,
-      "wordErrorRate": 0.036926994906621394,
-      "wordErrorRateChunkOracle": 0.036926994906621394,
+      "speakerErrorRate": 0.036926994906621394,
+      "speakerErrorRateChunkOracle": 0.036926994906621394,
       "labels": 4,
       "people": 4,
       "wordsMatched": 2356,
@@ -78,11 +148,43 @@
         "rate": 0.02497551420176298
       }
     ],
+    "labelPersons": {
+      "spk:0": {
+        "A": 440,
+        "D": 4,
+        "B": 2
+      },
+      "spk:1": {
+        "D": 6,
+        "C": 1021,
+        "B": 10,
+        "A": 9
+      },
+      "spk:2": {
+        "B": 1,
+        "D": 323,
+        "C": 4,
+        "A": 1
+      },
+      "spk:3": {
+        "B": 207,
+        "C": 12,
+        "A": 2
+      }
+    },
+    "speakerErrorByWindow": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.02497551420176298,
+        "words": 2042
+      }
+    ],
     "cautious": {
       "wrongLinks": 0,
       "splitPersons": 0,
-      "wordErrorRate": 0.02497551420176298,
-      "wordErrorRateChunkOracle": 0.02497551420176298,
+      "speakerErrorRate": 0.02497551420176298,
+      "speakerErrorRateChunkOracle": 0.02497551420176298,
       "labels": 4,
       "people": 4,
       "wordsMatched": 2042,
@@ -91,8 +193,8 @@
     "generous": {
       "wrongLinks": 0,
       "splitPersons": 0,
-      "wordErrorRate": 0.02497551420176298,
-      "wordErrorRateChunkOracle": 0.02497551420176298,
+      "speakerErrorRate": 0.02497551420176298,
+      "speakerErrorRateChunkOracle": 0.02497551420176298,
       "labels": 4,
       "people": 4,
       "wordsMatched": 2042,
@@ -126,8 +228,8 @@
     "cautious": {
       "wrongLinks": 0,
       "splitPersons": 6,
-      "wordErrorRate": 0.09437875959344534,
-      "wordErrorRateChunkOracle": 0.09437875959344534,
+      "speakerErrorRate": 0.09437875959344534,
+      "speakerErrorRateChunkOracle": 0.09437875959344534,
       "labels": 10,
       "people": 4,
       "wordsMatched": 4821,
@@ -136,8 +238,8 @@
     "generous": {
       "wrongLinks": 0,
       "splitPersons": 6,
-      "wordErrorRate": 0.09437875959344534,
-      "wordErrorRateChunkOracle": 0.09437875959344534,
+      "speakerErrorRate": 0.09437875959344534,
+      "speakerErrorRateChunkOracle": 0.09437875959344534,
       "labels": 10,
       "people": 4,
       "wordsMatched": 4821,
@@ -171,8 +273,8 @@
     "cautious": {
       "wrongLinks": 1,
       "splitPersons": 5,
-      "wordErrorRate": 0.11735537190082644,
-      "wordErrorRateChunkOracle": 0.03450413223140496,
+      "speakerErrorRate": 0.11735537190082644,
+      "speakerErrorRateChunkOracle": 0.03450413223140496,
       "labels": 9,
       "people": 4,
       "wordsMatched": 4840,
@@ -181,8 +283,8 @@
     "generous": {
       "wrongLinks": 1,
       "splitPersons": 5,
-      "wordErrorRate": 0.11735537190082644,
-      "wordErrorRateChunkOracle": 0.03450413223140496,
+      "speakerErrorRate": 0.11735537190082644,
+      "speakerErrorRateChunkOracle": 0.03450413223140496,
       "labels": 9,
       "people": 4,
       "wordsMatched": 4840,
@@ -216,8 +318,8 @@
     "cautious": {
       "wrongLinks": 1,
       "splitPersons": 0,
-      "wordErrorRate": 0.1551578947368421,
-      "wordErrorRateChunkOracle": 0.13263157894736843,
+      "speakerErrorRate": 0.1551578947368421,
+      "speakerErrorRateChunkOracle": 0.13263157894736843,
       "labels": 4,
       "people": 4,
       "wordsMatched": 4750,
@@ -226,8 +328,8 @@
     "generous": {
       "wrongLinks": 1,
       "splitPersons": 0,
-      "wordErrorRate": 0.1551578947368421,
-      "wordErrorRateChunkOracle": 0.13263157894736843,
+      "speakerErrorRate": 0.1551578947368421,
+      "speakerErrorRateChunkOracle": 0.13263157894736843,
       "labels": 4,
       "people": 4,
       "wordsMatched": 4750,
@@ -261,8 +363,8 @@
     "cautious": {
       "wrongLinks": 0,
       "splitPersons": 1,
-      "wordErrorRate": 0.10463439752832132,
-      "wordErrorRateChunkOracle": 0.10463439752832132,
+      "speakerErrorRate": 0.10463439752832132,
+      "speakerErrorRateChunkOracle": 0.10463439752832132,
       "labels": 5,
       "people": 4,
       "wordsMatched": 4855,
@@ -271,8 +373,8 @@
     "generous": {
       "wrongLinks": 0,
       "splitPersons": 1,
-      "wordErrorRate": 0.10463439752832132,
-      "wordErrorRateChunkOracle": 0.10463439752832132,
+      "speakerErrorRate": 0.10463439752832132,
+      "speakerErrorRateChunkOracle": 0.10463439752832132,
       "labels": 5,
       "people": 4,
       "wordsMatched": 4855,
@@ -291,11 +393,54 @@
         "rate": 0.2229908443540183
       }
     ],
+    "labelPersons": {
+      "spk:0": {
+        "A": 1117,
+        "D": 907,
+        "C": 35,
+        "B": 9
+      },
+      "spk:1": {
+        "D": 9,
+        "C": 2024,
+        "B": 78,
+        "A": 10
+      },
+      "spk:3": {
+        "B": 677,
+        "C": 38,
+        "D": 4,
+        "A": 6
+      },
+      "spk:2": {
+        "D": 1
+      }
+    },
+    "speakerErrorByWindow": [
+      {
+        "fromSec": 0,
+        "toSec": 840,
+        "rate": 0.18372319688109162,
+        "words": 2052
+      },
+      {
+        "fromSec": 840,
+        "toSec": 1680,
+        "rate": 0.2660500544069641,
+        "words": 1838
+      },
+      {
+        "fromSec": 1680,
+        "toSec": 2142.709375,
+        "rate": 0.22439024390243903,
+        "words": 1025
+      }
+    ],
     "cautious": {
       "wrongLinks": 0,
       "splitPersons": 0,
-      "wordErrorRate": 0.2229908443540183,
-      "wordErrorRateChunkOracle": 0.2229908443540183,
+      "speakerErrorRate": 0.2229908443540183,
+      "speakerErrorRateChunkOracle": 0.2229908443540183,
       "labels": 4,
       "people": 4,
       "wordsMatched": 4915,
@@ -304,8 +449,8 @@
     "generous": {
       "wrongLinks": 0,
       "splitPersons": 0,
-      "wordErrorRate": 0.2229908443540183,
-      "wordErrorRateChunkOracle": 0.2229908443540183,
+      "speakerErrorRate": 0.2229908443540183,
+      "speakerErrorRateChunkOracle": 0.2229908443540183,
       "labels": 4,
       "people": 4,
       "wordsMatched": 4915,
