@@ -30,7 +30,15 @@ The days are lanes on one clock, the newest on top; on a narrow screen they are 
 
 If a run fails or you cancel it, the finished parts are kept in the browser for 30 days, and "Transcribe" continues from there. This also works after the tab was closed, after the microphone was reconnected, or the next day when the daily quota was used up. If only saving the file failed, press "Save again" or download the transcript; nothing is sent to Google again.
 
-Whether the app works on a phone is not known yet. The [device test](https://simon-buildcrew.github.io/mic-to-markdown/device-test.html) tries it there step by step, sends nothing, and gives a log to copy.
+Each transcript in the folder has buttons that pass on its file as it is at that moment, your edits included:
+
+- "Copy" puts the whole text on the clipboard.
+- "Share" opens the system's share menu, for reading the transcript in another app. It sends a `.txt` file, because Chrome does not share `.md`, and the app does not recognise that file as a transcript. The button is there only where the browser can share files.
+- "Download" saves a copy as a `.md` file, for example to bring it into the transcripts folder of another computer. Keep its name: only files whose names end in `_transkript.md` count, so not one that the browser renamed to `..._transkript (1).md`.
+
+"Transcripts without a recording" lists the files whose recordings are not on the microphone. While no microphone is connected, these are all transcripts.
+
+Whether the app works on a phone is not known yet. The [device test](https://simon-buildcrew.github.io/mic-to-markdown/device-test.html) tries it there step by step, sends nothing, and gives a log to copy. Its last step is the only place that writes to the microphone: a small test file, into a folder that you choose. Copy the recordings off the microphone before you press it.
 
 After the first visit the app also opens without a network, and Chrome and Edge can install it like a program. Transcribing needs the internet. When a new version is ready, the app offers a "Reload" button; it never reloads by itself, and the button waits for a running transcription.
 
