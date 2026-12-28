@@ -47,6 +47,9 @@ export function nameTimestampMs(name: string): number | null {
   return date.getTime();
 }
 
+/** False for a time before 2020, which means that the microphone's clock was not set. */
+export const hasDate = (ms: number) => new Date(ms).getFullYear() >= 2020;
+
 function place(file: RecordingFile): PlacedFile {
   const durationMs = file.durationSec * 1000;
   const startedAtMs = nameTimestampMs(file.name) ?? file.lastModifiedMs - durationMs;
