@@ -2,10 +2,13 @@
 
 import { css, html, LitElement, nothing, type TemplateResult } from 'lit';
 import { errorText } from '../core/errorText';
-import type { Progress } from '../core/pipeline';
+import { lengthText } from '../core/markdown';
+import { recordingKey } from '../core/partsStore';
+import type { Progress, Target } from '../core/pipeline';
 import { overlappingFiles } from '../core/sessionGrouper';
 import { browserDeps, isSupported, loadKey, pickFolder, reconnectFolder, rememberedFolder, saveKey, ScreenLock, type FolderKind } from './browser';
-import { AppModel, recordingsKey, type Job, type MicDir, type SessionStatus, type SessionView, type Unsaved } from './model';
+import { AppModel, type Job, type MicDir, type RecordingView, type Unsaved } from './model';
+import type { DraftRecording, RecordingStatus } from './topics';
 import { updates } from './updates';
 
 const FOLDERS = {
@@ -13,28 +16,47 @@ const FOLDERS = {
   workspace: { noun: 'transcripts folder', title: 'Transcripts', hint: 'The Markdown files are written here, for example into a local Git folder.' },
 } as const;
 
-const STATUS: Record<SessionStatus, string> = { pending: 'Not transcribed', transcribed: 'Transcribed', notes: 'Transcribed, parts missing' };
+const STATUS: Record<RecordingStatus, string> = { pending: 'Not transcribed', transcribed: 'Transcribed', notes: 'Transcribed, parts missing' };
 
 const day = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' });
-
-function duration(sec: number): string {
-  if (sec < 60) return `${Math.round(sec)} s`;
-  const min = Math.round(sec / 60);
-  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
-}
 
 function progressText(p: Progress | undefined): string {
   if (!p) return 'Starting';
   if (p.step === 'writing') return 'Writing the transcript';
   const what = p.step === 'encoding' ? 'Compressing' : 'Transcribing';
-  return `${what} part ${p.chunk} of ${p.of}${p.extra ? ' again, for a stretch Gemini left out' : ''}`;
+  const where = p.recordings > 1 ? `Recording ${p.recording} of ${p.recordings}: ` : '';
+  return `${where}${what} part ${p.chunk} of ${p.of}${p.extra ? ' again, for a stretch Gemini left out' : ''}`;
 }
+
+/** How much of the topic is done, from 0 to 1. */
+function progressValue(p: Progress | undefined): number {
+  if (!p) return 0;
+  if (p.step === 'writing') return 1;
+  return (p.recording - 1 + (p.chunk - 1 + (p.step === 'transcribing' ? 0.5 : 0)) / p.of) / p.recordings;
+}
+
+/** What happens to the transcript that covers a recording when the recording is transcribed again. */
+const QUESTION: Record<Target['kind'], { text: (fileName: string) => string; yes: string }> = {
+  replaceSection: { text: (f) => `This recording is in ${f}. Transcribing it again replaces its section there and discards any edits in that section.`, yes: 'Replace it' },
+  replaceFile: { text: (f) => `This recording is in ${f}. Transcribing it again replaces that file and discards any edits in it.`, yes: 'Replace it' },
+  extend: { text: (f) => `${f} already lists a file of this topic and stays as it is. The topic’s recordings are sent again.`, yes: 'Send them again' },
+  new: { text: (f) => `${f} already lists a file of this recording and stays as it is. The recording is sent again, and the new transcript gets a file of its own.`, yes: 'Transcribe into a new file' },
+};
 
 function retryText(r: NonNullable<Job['retry']>): string {
   if (r.running) return `Attempt ${r.attempt} of ${r.of} is running.`;
   const why = r.status === undefined ? 'No connection to Gemini' : r.status === 429 ? 'Gemini’s request limit is reached' : r.status === 503 ? 'Gemini is busy' : `Gemini answered with error ${r.status}`;
-  return `${why}. Waiting ${duration(r.waitMs / 1000)}, then attempt ${r.attempt} of ${r.of}.`;
+  return `${why}. Waiting ${lengthText(r.waitMs / 1000)}, then attempt ${r.attempt} of ${r.of}.`;
+}
+
+const startText = ({ startedAtMs }: { startedAtMs: number }) => `${day.format(startedAtMs)}, ${time.format(startedAtMs)}`;
+
+const recordingKeys = (u: Unsaved) => u.transcript.recordings.map((r) => recordingKey(r.files));
+
+function keptText({ finished, untilClosed }: ReturnType<AppModel['keptParts']>): string {
+  const parts = `${finished} finished ${finished === 1 ? 'part is' : 'parts are'} kept`;
+  return `${parts}${untilClosed ? ' only until you close this tab, because the browser could not store them' : ''}. Transcribing again continues from there.`;
 }
 
 /** The handler of a button that answers a question. The second click of a double-click came before it was read. */
@@ -142,29 +164,33 @@ export class MicApp extends LitElement {
   private list(): TemplateResult | typeof nothing {
     const m = this.model;
     if (!m.mic) return nothing;
-    const listed = new Set(m.sessions.map((s) => recordingsKey(s.session)));
+    const recordings = m.recordings;
+    const listed = new Set(recordings.map((r) => r.key));
+    const unsaved = [...m.unsaved].map(([key, u]) => ({ key, u, recordings: recordingKeys(u) }));
+    const missing = m.scanned && !m.scanError ? m.topics.flatMap((t) => (t.kind === 'draft' ? t.missing : [])) : [];
     return html`
       <section>
         <div class="bar">
-          <h2>Sessions</h2>
+          <h2>Recordings</h2>
           <button ?disabled=${m.scanning} @click=${() => m.scan()}>${m.scanning ? 'Reading the folder' : 'Read the folder again'}</button>
         </div>
         ${m.scanError ? html`<p class="error" role="alert">The recordings folder could not be read: ${m.scanError}</p>` : nothing}
-        ${m.statusErrors.map((e) => html`<p class="error" role="alert">${e}</p>`)}
-        ${m.scanned && m.sessions.length === 0 ? html`<p>No WAV recordings in this folder.</p>` : nothing}
-        <ul class="sessions">
-          ${[...m.unsaved]
-            .filter(([key]) => !listed.has(key))
+        ${[...(m.draftsError ? [m.draftsError] : []), ...m.statusErrors].map((e) => html`<p class="error" role="alert">${e}</p>`)}
+        ${m.scanned && recordings.length === 0 ? html`<p>No WAV recordings in this folder.</p>` : nothing}
+        <ul class="recordings">
+          ${unsaved
+            .filter((x) => !x.recordings.some((k) => listed.has(k)))
             .map(
-              ([key, u]) => html`
+              ({ key, u }) => html`
                 <li class="card">
-                  <h3>${day.format(u.transcript.startedAtMs)}, ${time.format(u.transcript.startedAtMs)}</h3>
-                  <p class="hint">This session is no longer in the list, or its files have changed.</p>
+                  <h3>${startText(u.transcript.recordings[0]!)}</h3>
+                  <p class="hint">This recording is no longer in the list, or its files have changed.</p>
                   ${this.unsaved(key, u)}
                 </li>
               `,
             )}
-          ${m.sessions.map((s) => this.session(s))}
+          ${missing.filter((r) => !unsaved.some((x) => x.recordings.includes(r.key))).map((r) => this.missing(r))}
+          ${recordings.map((r) => this.recording(r, unsaved.find((x) => x.recordings.includes(r.key))))}
         </ul>
         ${m.unreadable.length
           ? html`<details>
@@ -178,39 +204,48 @@ export class MicApp extends LitElement {
     `;
   }
 
-  private session({ session: s, status, outputFile }: SessionView): TemplateResult {
-    const job = this.model.jobs.get(s.id);
+  /** A recording that was to be transcribed and is no longer in the folder. */
+  private missing(r: DraftRecording): TemplateResult {
+    return html`
+      <li class="card">
+        <h3>${startText(r)}</h3>
+        <p class="hint">${lengthText(r.durationSec)}</p>
+        <p class="warning">This recording is not on the microphone, or its file has changed. It can be transcribed when it is back.</p>
+        <div class="actions"><button @click=${() => this.model.unassign([r.key])}>Remove it from the list</button></div>
+      </li>
+    `;
+  }
+
+  private recording({ key, session: s, status, outputFile }: RecordingView, unsaved: { key: string; u: Unsaved } | undefined): TemplateResult {
+    const m = this.model;
+    const { id, job } = m.jobOf(key) ?? {};
     const active = job?.state === 'queued' || job?.state === 'running';
     const seconds = s.files.reduce((sum, f) => sum + f.durationSec, 0);
-    const key = recordingsKey(s);
-    const unsaved = this.model.unsaved.get(key);
-    const kept = this.model.keptParts(s);
+    const kept = m.keptParts(key);
     const overlapping = overlappingFiles(s);
     return html`
       <li class="card">
         <div class="bar">
           <div>
-            <h3>${day.format(s.startedAtMs)}, ${time.format(s.startedAtMs)} to ${time.format(s.endedAtMs)}</h3>
-            <p class="hint">${duration(seconds)}, ${s.files.length} ${s.files.length === 1 ? 'file' : 'files'}</p>
+            <h3>${startText(s)} to ${time.format(s.endedAtMs)}</h3>
+            <p class="hint">${lengthText(seconds)}, ${s.files.length} ${s.files.length === 1 ? 'file' : 'files'}</p>
           </div>
           ${active ? nothing : html`<span class="status ${status}">${STATUS[status]}</span>`}
         </div>
         ${overlapping.length ? html`<p class="warning">These files overlap in time, so what they share is transcribed more than once: ${overlapping.join(', ')}</p>` : nothing}
-        ${job ? this.job(s.id, job) : nothing}
-        ${unsaved && !active ? this.unsaved(key, unsaved) : nothing}
-        ${kept && !unsaved && !active
-          ? html`<p class="hint">${kept} finished ${kept === 1 ? 'part is' : 'parts are'} kept until you close this tab. Transcribing again continues from there.</p>`
-          : nothing}
+        ${job ? this.job(id!, job) : nothing}
+        ${unsaved && !active ? this.unsaved(unsaved.key, unsaved.u) : nothing}
+        ${kept.finished && !unsaved && !active ? html`<p class="hint">${keptText(kept)}</p>` : nothing}
         ${status !== 'pending' && outputFile && !active ? html`<p class="folder">${outputFile}</p>` : nothing}
         ${active || job?.state === 'exists'
           ? nothing
           : html`<div class="actions">
-              <button class=${status === 'pending' && !unsaved ? 'primary' : ''} ?disabled=${this.model.isSaving(s.id)} @click=${() => this.model.transcribe(s.id)}>${status === 'pending' ? 'Transcribe' : 'Transcribe again'}</button>
+              <button class=${status === 'pending' && !unsaved ? 'primary' : ''} ?disabled=${!m.canTranscribe(key)} @click=${() => m.transcribeRecording(key)}>${status === 'pending' ? 'Transcribe' : 'Transcribe again'}</button>
             </div>`}
         <details>
           <summary>Files</summary>
           <ul>
-            ${s.files.map((f) => html`<li>${f.name} (${duration(f.durationSec)}, ${(f.sizeBytes / 1e6).toFixed(1)} MB)</li>`)}
+            ${s.files.map((f) => html`<li>${f.name} (${lengthText(f.durationSec)}, ${(f.sizeBytes / 1e6).toFixed(1)} MB)</li>`)}
           </ul>
         </details>
       </li>
@@ -221,23 +256,26 @@ export class MicApp extends LitElement {
     switch (job.state) {
       case 'queued':
       case 'running': {
-        const p = job.progress;
-        const part = p && p.step !== 'writing' ? (p.chunk - 1 + (p.step === 'transcribing' ? 0.5 : 0)) / p.of : p ? 1 : 0;
         return html`
           <div aria-live="polite">
-            <progress max="1" .value=${part}></progress>
-            <p>${job.state === 'queued' ? 'Waiting for the session before it' : progressText(p)}</p>
+            <progress max="1" .value=${progressValue(job.progress)}></progress>
+            <p>${job.state === 'queued' ? 'Waiting for the transcription before it' : progressText(job.progress)}</p>
             ${job.retry ? html`<p class="hint">${retryText(job.retry)}</p>` : nothing}
             ${job.state === 'running' ? html`<p class="hint">Keep this tab in front and the computer plugged in until the transcript is written.</p>` : nothing}
           </div>
           <div class="actions"><button ?disabled=${!this.model.canCancel(id)} @click=${() => this.model.cancel(id)}>Cancel</button></div>
         `;
       }
-      case 'exists':
+      case 'exists': {
+        const { text, yes } = QUESTION[job.question!.kind];
         return html`
-          <p>${job.fileName} is already in the transcripts folder. Replacing it discards any edits in it.</p>
-          <div class="actions"><button @click=${answer(() => this.model.transcribe(id, { overwrite: true }))}>Replace it</button></div>
+          <p>${text(job.fileName!)}</p>
+          <div class="actions">
+            <button @click=${answer(() => this.model.confirm(id))}>${yes}</button>
+            <button @click=${() => this.model.dismiss(id)}>Leave it as it is</button>
+          </div>
         `;
+      }
       case 'cancelled':
         return html`<p class="hint">Cancelled. Nothing was written.</p>`;
       case 'failed':
@@ -248,26 +286,29 @@ export class MicApp extends LitElement {
   }
 
   private unsaved(key: string, u: Unsaved): TemplateResult {
-    const { fileName } = u.transcript;
-    const save = () => this.model.saveAgain(key);
-    const replace = answer(() => this.model.saveAgain(key, { overwrite: true }));
+    const { target } = u.transcript;
+    const { fileName } = this.model.asFile(key)!;
+    const meantFor = target.kind === 'new' ? undefined : target.fileName;
+    const canSave = this.model.canSave(key);
     return html`
       ${u.error ? html`<p class="error" role="alert">${u.error}</p>` : nothing}
       <p>
-        ${u.exists
-          ? `The transcript is finished, but ${fileName} is already in the transcripts folder. Replacing it discards any edits in it.`
-          : u.downloaded
-            ? `${fileName} was downloaded. It is not in the transcripts folder.`
+        ${u.downloaded
+          ? `${fileName} was downloaded. It is not in the transcripts folder.`
+          : meantFor
+            ? `The transcript is finished but not in ${meantFor}. It is kept only until you close this tab. A new file leaves ${meantFor} as it is.`
             : `The transcript is finished but not saved. ${fileName} is kept only until you close this tab.`}
       </p>
       <div class="actions">
-        <button class="primary" ?disabled=${!this.model.canSave(key)} @click=${u.exists ? replace : save}>${u.exists ? 'Replace it' : 'Save again'}</button>
-        <button @click=${() => this.download(key, u)}>Download it</button>
+        <button class="primary" ?disabled=${!canSave} @click=${() => this.model.saveAgain(key)}>Save again</button>
+        ${meantFor ? html`<button ?disabled=${!canSave} @click=${() => this.model.saveAgain(key, { asNew: true })}>Save as a new file</button>` : nothing}
+        <button @click=${() => this.download(key)}>Download it</button>
       </div>
     `;
   }
 
-  private download(key: string, { transcript: { fileName, text } }: Unsaved) {
+  private download(key: string) {
+    const { fileName, text } = this.model.asFile(key)!;
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
     a.download = fileName;
@@ -289,7 +330,7 @@ export class MicApp extends LitElement {
     .setup { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 32px; }
     .folder { font-weight: 600; overflow-wrap: anywhere; }
     .bar { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
-    .sessions { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 12px; }
+    .recordings { list-style: none; padding: 0; margin: 12px 0; display: grid; gap: 12px; }
     .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
     .status { font-size: 0.875rem; white-space: nowrap; color: var(--muted); }
     .status.transcribed { color: var(--good); font-weight: 600; }

@@ -9,10 +9,13 @@ status: first version built; Simon's test with real recordings is next
 
 # Milestone 3: the app's screens
 
+The [plan for topics](2026-12-28-1240-topics.md) describes the transcript file, the core functions that write it, and
+the drafts of topics. This page describes the rest.
+
 ## Goal
 
 A first version Simon can test end to end with his own recordings in Chrome or Edge on the Mac: choose the mic's
-folder and a target folder, see the recording sessions, transcribe one, watch the progress, get the Markdown file.
+folder and a target folder, see the recordings, transcribe one, watch the progress, get the Markdown file.
 
 It opens the mic read-only, so it can neither delete a recording nor write a file there. The remaining screens of
 the spec (section 11, in the private simon repo) follow after this test; they are listed under "Later".
@@ -38,15 +41,14 @@ the spec (section 11, in the private simon repo) follow after this test; they ar
 
 ### Core
 
-- `transcribeSession` takes `onProgress(event)`:
-  - `{ step: 'encoding' | 'transcribing', chunk, of, extra }` for every request, where `extra` counts a chunk's
-    further requests (halves of a refused piece, stretches sent again), 0 for its first;
-  - `{ step: 'writing' }` once, before the transcript is written.
-- `transcribeSession` takes `kept`, a map of finished chunks by their number. It skips the chunks in it and adds
-  each one it finishes, also when it then fails or is cancelled. A chunk with a failed request is not finished:
+- `transcribeTopic` takes `onProgress(event)`:
+  - `{ step: 'encoding' | 'transcribing', chunk, of, extra, recording, recordings }` for every request, where `extra`
+    counts a chunk's further requests (halves of a refused piece, stretches sent again), 0 for its first;
+  - `{ step: 'writing' }`, which the model reports before the transcript is written.
+- `transcribeTopic` takes `parts`, the finished chunks by recording and number. It skips the chunks in it and adds
+  each one it gets, also when the run then fails or is cancelled. A chunk with a failed request is not finished:
   the next run sends it again, and falls back to the earlier result when that brings less.
-- `transcribeSession` calls `onFinished(transcript)` before it writes; `recordTranscript` marks the recordings of a
-  written transcript as transcribed. "Save again" uses the two.
+- `recordTranscript` marks the recordings of a written transcript as transcribed.
 - When encoding fails and the recording can no longer be read, the error says that the microphone is unreachable.
 - `transcribeChunk` takes `onRetry({ attempt, of, waitMs, status })`, called before each wait, and `onRetryStart`,
   called after it, when the attempt is sent; `geminiTranscriber` passes both through. An unreadable body counts as
@@ -64,25 +66,28 @@ cannot be listed is reported with those files, and the scan goes on.
 
 `AppModel`: state and actions without any DOM, tested in Node.
 
-- `scan()`: recordings to sessions newest first, each `pending`, `transcribed` or `notes` (transcribed, with
-  stretches missing). When the statuses cannot be read, the sessions are listed with what is known, and
-  `statusErrors` names what could not be read.
+- `scan()`: the recordings newest first, each `pending`, `transcribed` or `notes` (transcribed, with stretches
+  missing). When the statuses cannot be read, the recordings are listed with what is known, and `statusErrors` names
+  what could not be read.
 - A completed scan or another folder drops the jobs that ended: what they say or offer was about the old listing.
-- `transcribe(sessionId, { overwrite })`: queues the session; the queue runs one session at a time.
-  - Before the first request: no key, no target folder, or offline ends the job with that message; an existing
-    transcript ends it as `exists`, and the screen offers to replace it.
+- `transcribeRecording(key)`: makes a topic of that recording and queues it; the queue runs one topic at a time.
+  - Before the first request: no key, no target folder, or offline ends the job with that message.
+  - When a transcript covers the recording already, the job ends as `exists` without a request, and the screen asks
+    whether to replace its section, or the whole file of an earlier version. The folder is read again for
+    this, since a transcript can have arrived after the scan. `confirm` answers yes, `dismiss` no.
   - A failed job keeps its error on the screen and writes no state.
-  - **Kept parts.** The finished chunks of a run that failed or was cancelled stay in memory, and the row says how
-    many. The next run of the session continues after them. They are found by the files' names, sizes and modified
-    times and by the settings, so they also fit after the mic was reconnected, and never fit another recording. A
-    written transcript drops them; so does closing the tab.
+  - **Kept parts.** The finished chunks of a run that failed or was cancelled stay in IndexedDB for 30 days, and the row
+    says how many. The next run of the recording continues after them. They are found by the files' names, sizes and
+    modified times and by the settings, so they also fit after the mic was reconnected, and never fit another
+    recording. A written transcript drops them. When the browser refuses to store them, they last until the tab is
+    closed, and the row says that.
 - `unsaved`: finished transcripts that could not be written. Each stays until a transcript that covers all its
-  recordings is written, whatever else is transcribed, scanned or chosen. The screen shows it also when its session is no longer
-  listed, and the browser asks before the tab closes. A downloaded one needs no such question, and goes with the
-  next scan or folder change.
-- `saveAgain(key, { overwrite })`: writes such a transcript into the target folder now chosen and records its status,
-  without a new request. It asks before it replaces an existing file.
-- `cancel(sessionId)`: aborts the job. While the transcript is being written there is no cancelling.
+  recordings is written, whatever else is transcribed, scanned or chosen. The screen shows it also when its recording is
+  no longer listed, and the browser asks before the tab closes. A downloaded one needs no such question, and goes with
+  the next scan or folder change.
+- `saveAgain(key, { asNew })`: writes such a transcript into the target folder now chosen and records its status,
+  without a new request. With `asNew`, a transcript meant for an existing file gets a file of its own.
+- `cancel(id)`: aborts the job. While the transcript is being written there is no cancelling.
 
 ### `src/app/browser.ts`
 
@@ -91,9 +96,9 @@ reload needs a click on "Reconnect"), the key in `localStorage`, the screen wake
 
 ### `src/app/mic-app.ts`
 
-One Lit element: the two folders, the key, the session list with files, progress and result. A retry shows its
+One Lit element: the two folders, the key, the list of recordings with files, progress and result. A retry shows its
 reason: no connection, Gemini busy, or a limit reached, with the attempt and the wait, and then that the attempt
-runs. A session whose files overlap in time by more than 5 s gets a warning that they are transcribed twice; no file
+runs. A recording whose files overlap in time by more than 5 s gets a warning that they are transcribed twice; no file
 is left out.
 
 ### The installable shell
@@ -109,24 +114,26 @@ on the first visit, the 32 MB ffmpeg core included.
 
 ## Tests, written first
 
-- Core: progress events for a session with a refused chunk; `onRetry` reports the wait then slept.
+- Core: progress events for a recording with a refused chunk; `onRetry` reports the wait then slept.
 - `scan`: subfolders, `_processed` and hidden files left out, a long header, a broken file reported while the
   others are listed.
 - `model`: statuses, including a new recording under a reused name; the queue; cancel during a job writes
-  nothing; existing transcript, offline and missing key send no request; the text survives a failed write, another
+  nothing; a question, offline and missing key send no request; the text survives a failed write, another
   run, a rescan and other folders; kept parts are reused, and only for the same files; unreadable statuses.
 - Browser (Chromium): the whole path in the real screen with real folder handles from the origin-private file
   system, real ffmpeg and a fake Gemini; handles stored and restored through IndexedDB; the mic folder is
-  unchanged afterwards. Also "Save again", the question before closing, the wake lock, and a recording that is gone.
+  unchanged afterwards. Also a transcript of an earlier version, "Save again" and "Save as a new file", the question
+  before closing, the wake lock, and a recording that is gone.
 - `updates`: when a version is offered, activated and loaded, and that none is during a job.
-- Built app (Chromium, `tests/built/`): opens, lists sessions and loads ffmpeg with its server stopped; a new version
+- Built app (Chromium, `tests/built/`): opens, lists recordings and loads ffmpeg with its server stopped; finished
+  parts survive a reload of the page; a new version
   accepted in one tab leaves a transcribing tab alone; the browser finds the app installable.
 - By hand: the built app served under `/mic-to-markdown/`, looked at in a screenshot.
 
 ## Later
 
 - Milestone 1's survey of the real mic, then the state file on the mic and the cleanup with its warning.
-- Merging sessions, leaving files out, the storage bar, the reserve and pattern settings.
+- The storage bar, the reserve and pattern settings.
 - Android.
 - Whether a published app counts as "making API Clients available to users", for which Gemini's terms ask for the
   paid tier in the EEA.

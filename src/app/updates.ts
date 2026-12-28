@@ -28,7 +28,7 @@ export class Updates extends EventTarget {
   }
 
   get jobRunning(): boolean {
-    // A session is `queued` for a moment before the model is busy, while it looks for an existing transcript.
+    // A reload would end a queued job as well.
     return !!this.app && (this.app.busy || [...this.app.jobs.values()].some((j) => j.state === 'queued'));
   }
 

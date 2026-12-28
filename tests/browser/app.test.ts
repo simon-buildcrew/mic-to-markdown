@@ -4,6 +4,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { page } from 'vitest/browser';
 import '../../src/app/mic-app';
+import { idbRequest } from '../../src/core/idb';
 import { buildWavHeader } from '../../src/core/wavHeader';
 
 const REC = 'audio_261227_090000_orig.wav';
@@ -77,7 +78,10 @@ it('transcribes a recording into the target folder and leaves the mic untouched'
   await expect.element(page.getByText(REC, { exact: false })).toBeInTheDocument();
   await button('Transcribe').click();
   await expect.element(page.getByText(TRANSCRIPT), T).toBeVisible();
-  expect(await read(TRANSCRIPT)).toMatch(/Hello world/);
+  const text = await read(TRANSCRIPT);
+  expect(text).toMatch(/^---\ntitle: "Transcript 2026-12-27 09:00"\n/);
+  expect(text).toMatch(/\nformat: topic-1\n/);
+  expect(text).toMatch(/\n## Recording 1: 2026-12-27, 09:00 to 09:00\n\nSource: audio_261227_090000_orig\.wav\n\n\*\*\[00:00:01\] R1-S1:\*\* Hello world\n$/);
   expect(await listing(mic)).toEqual(before);
   expect(window.showDirectoryPicker).toHaveBeenCalledWith(expect.objectContaining({ id: 'mic', mode: 'read' }));
 });
@@ -106,18 +110,94 @@ it('asks for a click when the browser wants the folder permission again', async 
   expect(request.mock.calls).toEqual([[{ mode: 'read' }], [{ mode: 'readwrite' }]]);
 });
 
-it('replaces an existing transcript only after a second click', async () => {
+/** A transcript as the app wrote it before there were topics. */
+const EARLIER = `---
+date: 2026-12-27T09:00:00+01:00
+duration_sec: 5
+model: gemini-transcribe-1
+mode: verbatim
+post_processed: false
+source_files:
+  - ${REC}
+speaker_labels: session-wide; S1, S2, ... are linked across chunks through their overlap
+---
+
+# Transcript 2026-12-27 09:00
+
+**[00:00:01] S1:** my edits
+`;
+
+it('keeps the status of an earlier transcript, and replaces the file only after a question', async () => {
+  localStorage.setItem('gemini-api-key', 'test-key');
+  await write(target, TRANSCRIPT, EARLIER);
+  open();
+  await chooseFolders();
+  await expect.element(page.getByText('Transcribed', { exact: true })).toBeVisible();
+  // The second click of a double-click lands on the button that appears in the same place.
+  await button('Transcribe again').dblClick({ delay: 60 });
+  await expect.element(button('Replace it')).toBeVisible();
+  await button('Leave it as it is').click();
+  await expect.element(button('Transcribe again')).toBeVisible();
+  expect(await read(TRANSCRIPT)).toBe(EARLIER);
+  expect(gemini).not.toHaveBeenCalled();
+  await button('Transcribe again').click();
+  await button('Replace it').click();
+  await vi.waitFor(async () => expect(await read(TRANSCRIPT)).toMatch(/format: topic-1[^]*Hello world/), T);
+  await expect.element(page.getByText('Transcribed', { exact: true }), T).toBeVisible();
+});
+
+it('takes a free name beside a file that is not a transcript of the recording', async () => {
   localStorage.setItem('gemini-api-key', 'test-key');
   await write(target, TRANSCRIPT, 'my edits');
   open();
   await chooseFolders();
   await button('Transcribe').click();
-  await expect.element(button('Replace it')).toBeVisible();
+  await expect.element(page.getByText('2026-12-27_09-00_2_transkript.md'), T).toBeVisible();
   expect(await read(TRANSCRIPT)).toBe('my edits');
-  expect(gemini).not.toHaveBeenCalled();
+});
+
+it('offers a new file when the section was edited while the recording was transcribed again', async () => {
+  localStorage.setItem('gemini-api-key', 'test-key');
+  open();
+  await chooseFolders();
+  await button('Transcribe').click();
+  await expect.element(page.getByText(TRANSCRIPT), T).toBeVisible();
+  const edited = (await read(TRANSCRIPT)).replace('R1-S1:', 'Anna:');
+  gemini.mockImplementation(async () => (await write(target, TRANSCRIPT, edited), answer()));
+  await button('Transcribe again').click();
   await button('Replace it').click();
-  await expect.element(page.getByText('Transcribed', { exact: true }), T).toBeVisible();
-  expect(await read(TRANSCRIPT)).toMatch(/Hello world/);
+  await expect.element(page.getByText(/was changed while the recording was transcribed/), T).toBeVisible();
+  await expect.element(button('Save again')).toBeVisible();
+  await button('Save as a new file').click();
+  await expect.element(page.getByText('2026-12-27_09-00_2_transkript.md'), T).toBeVisible();
+  expect(await read(TRANSCRIPT)).toBe(edited);
+  expect(gemini).toHaveBeenCalledTimes(2);
+});
+
+it('shows a recording that was to be transcribed and is no longer on the microphone, until it is removed', async () => {
+  localStorage.setItem('gemini-api-key', 'test-key');
+  gemini.mockImplementation(async () => Response.json({ error: { message: 'bad key' } }, { status: 400 }));
+  open();
+  await chooseFolders();
+  await button('Transcribe').click();
+  await expect.element(page.getByText(/bad key/), T).toBeVisible();
+  await mic.removeEntry(REC);
+  await button('Read the folder again').click();
+  await expect.element(page.getByText(/This recording is not on the microphone/)).toBeVisible();
+  await button('Remove it from the list').click();
+  await expect.element(page.getByText(/This recording is not on the microphone/)).not.toBeInTheDocument();
+});
+
+it('says that stored topics cannot be read, and leaves them as they are', async () => {
+  localStorage.setItem('gemini-api-key', 'test-key');
+  const store = <R,>(mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<R>) => idbRequest('mic-to-markdown-topics', 'topics', mode, run);
+  await store('readwrite', (s) => s.put('from a later version', 'drafts'));
+  open();
+  await chooseFolders();
+  await expect.element(page.getByText(/The topics you prepared earlier could not be read/)).toBeVisible();
+  await button('Transcribe').click();
+  await expect.element(page.getByText(TRANSCRIPT), T).toBeVisible();
+  expect(await store('readonly', (s) => s.get('drafts'))).toBe('from a later version');
 });
 
 it('says that Gemini is busy while it waits to try again', async () => {
@@ -150,7 +230,7 @@ it('offers a transcript it could not save again, warns before closing until then
   await expect.element(button('Download it')).toBeVisible();
   expect(asksBeforeClosing()).toBe(true);
 
-  // Its session is no longer listed.
+  // Its recording is no longer listed.
   await mic.removeEntry(REC);
   await button('Read the folder again').click();
   await expect.element(page.getByText('No WAV recordings in this folder.')).toBeVisible();
@@ -158,31 +238,11 @@ it('offers a transcript it could not save again, warns before closing until then
 
   await write(target, TRANSCRIPT, 'my edits');
   await button('Save again').click();
-  await expect.element(button('Replace it')).toBeVisible();
+  await expect.element(button('Save again')).not.toBeInTheDocument();
   expect(await read(TRANSCRIPT)).toBe('my edits');
-  await button('Replace it').click();
-  await expect.element(button('Replace it')).not.toBeInTheDocument();
-  expect(await read(TRANSCRIPT)).toMatch(/Hello world/);
+  expect(await read('2026-12-27_09-00_2_transkript.md')).toMatch(/Hello world/);
   expect(gemini).toHaveBeenCalledTimes(1);
   expect(asksBeforeClosing()).toBe(false);
-});
-
-it('does not take a double-click on "Save again" for the answer to replace a file', async () => {
-  localStorage.setItem('gemini-api-key', 'test-key');
-  await page.viewport(1280, 800);
-  open();
-  await chooseFolders();
-  vi.spyOn(FileSystemFileHandle.prototype, 'createWritable').mockRejectedValueOnce(new DOMException('no space left', 'QuotaExceededError'));
-  await button('Transcribe').click();
-  await expect.element(button('Save again'), T).toBeVisible();
-  await write(target, TRANSCRIPT, 'my edits');
-  await button('Save again').dblClick({ delay: 60 });
-  await expect.element(button('Replace it')).toBeVisible();
-  await new Promise((r) => setTimeout(r, 300));
-  expect(await read(TRANSCRIPT)).toBe('my edits');
-  await button('Replace it').click();
-  await expect.element(button('Replace it')).not.toBeInTheDocument();
-  expect(await read(TRANSCRIPT)).toMatch(/Hello world/);
 });
 
 it('offers the transcript as a download, after which closing needs no warning', async () => {
@@ -240,7 +300,7 @@ it('says that the microphone is unreachable when a recording is gone at the time
   expect(gemini).not.toHaveBeenCalled();
 });
 
-it('warns when two files of a session hold the same time, and lists both', async () => {
+it('warns when two files of a recording hold the same time, and lists both', async () => {
   const stereo = REC.replace('.wav', '_stereo.wav');
   await write(mic, REC, tone(20));
   await write(mic, stereo, tone(20));

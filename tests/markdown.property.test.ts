@@ -75,6 +75,7 @@ describe('a topic file after edits by hand', () => {
         expect(rest).toBeDefined();
         const tail = rest!.slice(old.length);
         expect(tail).toMatch(/^(\r?\n){0,2}## Recording \d+: /);
+        expect(old + tail.slice(0, tail.indexOf('##'))).toMatch(/\n\r?\n$/);
         // One kind of line end, and one at the very end.
         expect(out.replaceAll(eol, '')).not.toMatch(/[\r\n]/);
         expect(out.endsWith(eol)).toBe(true);

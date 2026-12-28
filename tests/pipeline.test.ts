@@ -600,6 +600,8 @@ describe('a topic of several recordings', () => {
       const dir = new FakeDir({ 'old_transkript.md': old });
       const want = { kind: 'replaceFile', fileName: 'old_transkript.md' } as const;
       await expect(openTarget(want, [{ name: 'other.wav' }], dir)).rejects.toThrow(NotExtendableError);
+      const mine = new FakeDir({ 'old_transkript.md': '# My notes\n' });
+      await expect(openTarget(want, [{ name: 'm0_orig.wav' }], mine)).rejects.toThrow(/covers no recording/);
       const target = await openTarget(want, [{ name: 'm0_orig.wav' }], dir);
       const again = finish(await recorded(0), target);
       dir.files.set('old_transkript.md', `${old}My edit\n`);

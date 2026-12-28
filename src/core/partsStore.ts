@@ -17,7 +17,8 @@ export const recordingKey = (files: FileId[]) => files.map(fileKey).join();
 /** Finished parts fit another run only when it cuts and links the same recording in the same way. */
 export const partsKey = (recording: string, settings: Settings) => recording + JSON.stringify(settings);
 
-/** One part in the database, under `[key, chunk]`. A change to `Part` needs a database of another name. */
+/** One part in the database, under `[key, chunk]`. A change to `Part`, or to the model
+ * that transcribes, needs a database of another name: the parts of two versions must not end up in one transcript. */
 interface Stored {
   key: string;
   chunk: number;

@@ -502,7 +502,7 @@ export async function transcribeTopic(
 }
 
 /** Where a transcript goes: into a new file, to the end of a file, or into the place of a section or of a whole file. */
-export type Destination = { kind: 'new' } | { kind: 'extend' | 'replaceSection' | 'replaceFile'; fileName: string };
+export type Destination = Target | { kind: 'replaceSection' | 'replaceFile'; fileName: string };
 
 /** A destination that was looked at. `discards` is the text it replaces; when that has changed, nothing is written. */
 export type Target = { kind: 'new' } | { kind: 'extend'; fileName: string } | { kind: 'replaceSection' | 'replaceFile'; fileName: string; discards: string };
@@ -540,7 +540,8 @@ async function currentText(dir: DirHandle, fileName: string): Promise<string> {
 
 /**
  * Looks at the file a transcript is meant for, before anything is sent. Throws `NotExtendableError` when the
- * recording with these files cannot go there.
+ * recording with these files cannot go there, or when `want` is a target looked at earlier and the text it discards
+ * has changed since.
  */
 export async function openTarget(want: Destination, files: { name: string }[], dir: DirHandle): Promise<Target> {
   if (want.kind === 'new') return { kind: 'new' };
@@ -551,10 +552,32 @@ export async function openTarget(want: Destination, files: { name: string }[], d
       checkExtendable(text, files);
       return { kind, fileName };
     }
-    if (kind === 'replaceSection') return { kind, fileName, discards: sectionText(text, files) };
-    if (parseTranscript(text).sources.some((s) => !files.some((f) => f.name === s.name))) throw new NotExtendableError('also covers other recordings');
-    return { kind, fileName, discards: text };
+    const agreed = (discards: string): Target => {
+      if ('discards' in want && want.discards !== discards) throw new NotExtendableError('was changed after you agreed to replace it');
+      return { kind, fileName, discards };
+    };
+    if (kind === 'replaceSection') return agreed(sectionText(text, files));
+    const { sources } = parseTranscript(text);
+    // Without any source it is no transcript of ours, whatever its name says.
+    if (sources.length === 0) throw new NotExtendableError('covers no recording');
+    if (sources.some((s) => !files.some((f) => f.name === s.name))) throw new NotExtendableError('also covers other recordings');
+    return agreed(text);
   });
+}
+
+/**
+ * How a recording with these files that is transcribed again can take its place in a transcript: in its section, or,
+ * when the file covers nothing else, in the place of the whole file. Otherwise the new words need a file of their own.
+ */
+export async function replacementFor(fileName: string, files: { name: string }[], dir: DirHandle): Promise<Target> {
+  for (const kind of ['replaceSection', 'replaceFile'] as const) {
+    try {
+      return await openTarget({ kind, fileName }, files, dir);
+    } catch (e) {
+      if (!(e instanceof NotExtendableError)) throw e;
+    }
+  }
+  return { kind: 'new' };
 }
 
 function textFor({ target, recordings, ...topic }: FinishedTranscript, old: string): string {

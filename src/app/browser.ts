@@ -4,8 +4,10 @@ import coreURL from '@ffmpeg/core?url';
 import wasmURL from '@ffmpeg/core/wasm?url';
 import { ChunkEncoder } from '../core/ffmpegWorker';
 import { idbRequest } from '../core/idb';
+import { PartsStore } from '../core/partsStore';
 import { fallbackStore } from '../core/stateStore';
 import type { AppDeps, MicDir } from './model';
+import { topicStore } from './topicStore';
 
 export type FolderKind = 'mic' | 'workspace';
 
@@ -46,13 +48,16 @@ export const saveKey = (key: string) => (key ? localStorage.setItem(KEY, key) : 
 
 export function browserDeps(): AppDeps {
   const encoder = new ChunkEncoder({ coreURL, wasmURL });
+  const now = () => new Date();
   return {
     encode: (wav, signal) => encoder.encode(wav, signal),
     fetch: (url, init) => fetch(url, init),
     apiKey: loadKey,
     isOnline: () => navigator.onLine,
-    now: () => new Date(),
+    now,
     openStore: (mic: MicDir) => fallbackStore(mic, 'mic-to-markdown-state'),
+    parts: new PartsStore('mic-to-markdown-parts', now),
+    topics: topicStore('mic-to-markdown-topics'),
   };
 }
 

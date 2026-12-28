@@ -35,6 +35,10 @@ function fakes() {
   const realFetch = window.fetch;
   window.fetch = async (input, init) => {
     if (!String(input).includes('googleapis.com')) return realFetch(input, init);
+    // Counted in the storage, so that a reload goes on counting.
+    const n = Number(localStorage.getItem('requests')) + 1;
+    localStorage.setItem('requests', String(n));
+    if (n === Number(localStorage.getItem('fail-request'))) return Response.json({ error: { message: 'no more today' } }, { status: 400 });
     await answered;
     return Response.json({ status: 'completed', steps: [{ content: [{ annotations: [word('Hello', 1), word('world', 3)] }] }] });
   };
@@ -43,11 +47,10 @@ function fakes() {
 
 const answerGemini = (page: Page) => page.evaluate(() => (window as unknown as { answerGemini(): void }).answerGemini());
 
-/** Puts five silent seconds on the fake mic. */
-const record = (page: Page) =>
-  page.evaluate(async (name) => {
-    const rate = 48000;
-    const bytes = rate * 5 * 2;
+/** Puts a silent recording on the fake mic. */
+const record = (page: Page, seconds = 5, rate = 48000) =>
+  page.evaluate(async ({ name, seconds, rate }) => {
+    const bytes = rate * seconds * 2;
     const wav = new DataView(new ArrayBuffer(44 + bytes));
     const text = (at: number, s: string) => [...s].forEach((c, i) => wav.setUint8(at + i, c.charCodeAt(0)));
     text(0, 'RIFF');
@@ -66,13 +69,13 @@ const record = (page: Page) =>
     const file = await (await mic.getFileHandle(name, { create: true })).createWritable();
     await file.write(wav.buffer as ArrayBuffer);
     await file.close();
-  }, REC);
+  }, { name: REC, seconds, rate });
 
 /** The first visit: folders chosen, and the app stored for offline use. */
-async function firstVisit(): Promise<Page> {
+async function firstVisit(seconds?: number, rate?: number): Promise<Page> {
   const page = await context.newPage();
   await page.goto(url);
-  await record(page);
+  await record(page, seconds, rate);
   await button(page, 'Choose recordings folder').click();
   await button(page, 'Choose transcripts folder').click();
   await page.getByText(REC).waitFor({ state: 'attached' });
@@ -115,7 +118,7 @@ afterEach(async () => {
   await server?.close();
 });
 
-it('opens and lists sessions without a network after one visit, with everything a transcription needs', async () => {
+it('opens and lists recordings without a network after one visit, with everything a transcription needs', async () => {
   await (await firstVisit()).close();
   await server.close();
   await context.setOffline(true);
@@ -135,6 +138,22 @@ it('opens and lists sessions without a network after one visit, with everything 
 
   await page.goto(`${url}m1-android-probe.html`);
   expect(await page.title()).toBe('Mic folder access probe');
+});
+
+it('keeps the finished parts of a failed run through a reload, and sends only what is missing', async () => {
+  // 20 minutes are two parts; a low rate makes them quick to encode.
+  const page = await firstVisit(1200, 8000);
+  await page.evaluate(() => localStorage.setItem('fail-request', '2'));
+  await answerGemini(page);
+  await button(page, 'Transcribe').click();
+  await page.getByText(/no more today/).waitFor();
+  await page.reload();
+  await page.getByText('1 finished part is kept. Transcribing again continues from there.').waitFor();
+  await answerGemini(page);
+  await button(page, 'Transcribe').click();
+  await page.getByText(TRANSCRIPT).waitFor();
+  expect(await page.evaluate(() => localStorage.getItem('requests'))).toBe('3');
+  expect(await page.getByText(/finished part/).count()).toBe(0);
 });
 
 it('offers a new version, and loads it only on a click and in no tab with a running job', async () => {

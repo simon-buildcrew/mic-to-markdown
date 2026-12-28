@@ -148,7 +148,7 @@ describe('Updates', () => {
   it('counts a job that is queued but not running yet', async () => {
     const t = await setup();
     t.newVersion();
-    t.app.jobs.set('a', { state: 'queued' });
+    t.app.jobs.set('a', { state: 'queued', recordings: ['r'] });
     await t.updates.apply();
     expect(t.reload).not.toHaveBeenCalled();
   });
@@ -190,7 +190,7 @@ describe('Updates', () => {
     const t = await setup();
     expect(t.updates.unsavedTranscript).toBe(false);
     const u: Unsaved = {
-      transcript: { sessionId: 'a', startedAtMs: 0, fileName: 'a.md', text: 'Hello', model: 'm', files: [] },
+      transcript: { name: '', model: 'm', recordings: [], target: { kind: 'new' } },
       store: { read: async () => null, write: async () => {} },
     };
     t.app.unsaved.set('a', u);

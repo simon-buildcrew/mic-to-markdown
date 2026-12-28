@@ -1,24 +1,35 @@
 // The app's state and actions, without any DOM. The screen draws it again after every `change` event.
+//
+// Everything is transcribed as a topic: a draft that becomes a file, or a finished topic that is transcribed again
+// in part or as a whole. A recording is in one queued or running job at most.
 
 import { recordingStatus } from '../core/cleanup';
 import { errorText } from '../core/errorText';
 import { isGone, MIC_UNREACHABLE, type DirHandle } from '../core/fs';
 import { TRANSCRIBE_MODEL, type FetchFn, type Retry } from '../core/geminiClient';
-import { transcriptFileName } from '../core/markdown';
+import { nameFromTitle, NotExtendableError, renderTopic, topicFileName } from '../core/markdown';
+import { fileKey, partsKey, recordingKey, type PartsStore } from '../core/partsStore';
 import {
   geminiTranscriber,
-  isFinished,
-  transcriptExists,
-  type KeptParts,
+  openTarget,
+  recordTranscript,
+  replacementFor,
+  transcribeTopic,
+  writeTranscript,
+  type FinishedTranscript,
   type PipelineDeps,
   type Progress,
+  type RecordingInput,
+  type Target,
+  type WrittenTranscript,
 } from '../core/pipeline';
 import { groupSessions, type Session } from '../core/sessionGrouper';
-import { recordTranscript, transcribeSession, TranscriptExistsError, workspaceWriter, type FinishedTranscript } from '../core/sessionTranscript';
-import { readTranscripts, reconcileFromTranscripts, type StateStore } from '../core/stateStore';
+import { readTranscripts, reconcileFromTranscripts, type StateStore, type TranscriptFile } from '../core/stateStore';
 import { DEFAULT_LINK_POLICY } from '../core/transcript';
 import type { Settings, State } from '../core/types';
 import { scanMic, type MicScan, type ScanDir } from './scan';
+import { assign, changed, discard, NO_CHANGES, remove, rename, undone, written, type Draft, type DraftRecording, type History, type ListedRecording } from './topics';
+import type { TopicStore } from './topicStore';
 
 export const SETTINGS: Settings = {
   chunkDurationSec: 840,
@@ -38,96 +49,133 @@ export interface AppDeps {
   isOnline(): boolean;
   now(): Date;
   openStore(mic: MicDir): StateStore;
+  parts: PartsStore;
+  topics: TopicStore;
   /** Replaces the client's wait between attempts, for tests. */
   sleep?: (ms: number) => Promise<void>;
 }
 
-/** `notes`: transcribed, but the transcript says that stretches are missing. */
-export type SessionStatus = 'pending' | 'transcribed' | 'notes';
-
-export interface SessionView {
+/** A recording in the folder. Its `key` stands for exactly these files. */
+export interface RecordingView extends ListedRecording {
   session: Session;
-  status: SessionStatus;
-  /** The transcript that covers the session's first file. */
+  /** The transcript that covers the recording. */
   outputFile?: string;
 }
 
+export type TopicView =
+  | { kind: 'draft'; id: string; draft: Draft; /** Not in the folder; the topic cannot start with them. */ missing: DraftRecording[] }
+  | {
+      kind: 'transcript';
+      /** Its file name. */
+      id: string;
+      title: string | null;
+      /** Whether recordings can be added to it. */
+      extendable: boolean;
+      /** The keys of its recordings that are in the folder. */
+      recordings: string[];
+      /** Whether all its recordings are in the folder, so that the whole topic can be transcribed again. */
+      complete: boolean;
+    };
+
 export interface Job {
-  /** `exists`: a transcript of this session is already in the target folder; nothing was sent. */
+  /** `exists`: a transcript already covers this; nothing was sent, and `question` waits for `confirm`. */
   state: 'queued' | 'running' | 'done' | 'failed' | 'exists' | 'cancelled';
+  /** The keys of its recordings. */
+  recordings: string[];
   progress?: Progress;
   /** The request being repeated. `running`: its wait is over and it was sent. */
   retry?: Retry & { running: boolean };
   error?: string;
+  /** The transcript that was written, or the one the question is about. */
   fileName?: string;
+  /** Where the words go when the user confirms, with the text that this discards. */
+  question?: Target;
 }
 
 /** A finished transcript that is not in the target folder. */
 export interface Unsaved {
   transcript: FinishedTranscript;
   store: StateStore;
+  /** The draft it was made from. */
+  draft?: string;
   /** Why saving it again failed. */
   error?: string;
-  /** Saving it again found a file of this name in the target folder. */
-  exists?: boolean;
   /** The user has it as a download, so nothing is lost with it. */
   downloaded?: boolean;
 }
 
 interface Task {
-  session: Session;
-  overwrite: boolean;
-  recordings: MicScan['recordings'];
+  /** Of the job: the draft's id, or the file name of the transcript whose recordings are transcribed again. */
+  id: string;
+  recordings: string[];
+  input: RecordingInput[];
+  name: string;
+  destination: Target;
+  draft?: string;
   store: StateStore;
   workspace: DirHandle;
   controller: AbortController;
 }
 
-type FileId = Pick<FinishedTranscript['files'][number], 'name' | 'sizeBytes' | 'lastModifiedMs'>;
-const fileKey = (f: FileId) => JSON.stringify([f.name, f.sizeBytes, f.lastModifiedMs]);
-const filesKey = (files: FileId[]) => files.map(fileKey).join();
-/** The same for two sessions exactly when they hold the same files. A session id only names a minute. */
-export const recordingsKey = (s: Session) => filesKey(s.files);
-/** Finished parts fit another run only when it cuts and links the same recordings in the same way. */
-export const partsKey = (recordings: string, settings: Settings) => recordings + JSON.stringify(settings);
-
-const settled = (job: Job) => job.state !== 'queued' && job.state !== 'running';
+const isActive = (job: Job) => job.state === 'queued' || job.state === 'running';
+const keysOf = (t: FinishedTranscript) => t.recordings.map((r) => recordingKey(r.files));
+const overlap = (a: string[], b: string[]) => a.some((x) => b.includes(x));
 
 export class AppModel extends EventTarget {
   mic?: MicDir;
   workspace?: DirHandle;
-  sessions: SessionView[] = [];
   unreadable: MicScan['unreadable'] = [];
   scanning = false;
   /** Whether the current mic folder has been read. */
   scanned = false;
   scanError?: string;
-  /** What could not be read or written of the sessions' statuses. The list then shows what is known without it. */
+  /** What could not be read or written of the recordings' statuses. The list then shows what is known without it. */
   statusErrors: string[] = [];
-  /** By session id. */
+  /** Why the drafts are not read from the browser's storage or not stored there. */
+  draftsError?: string;
+  /** By the id of the topic: a draft's id or a transcript's file name. */
   readonly jobs = new Map<string, Job>();
-  /** By `recordingsKey`. Apart from the jobs, because these must outlive a rescan, another run and other folders. */
+  /** By the keys of the recordings. Apart from the jobs, because these must outlive a rescan, another run and other folders. */
   readonly unsaved = new Map<string, Unsaved>();
+  /** Settles when the latest change to the drafts is stored, or could not be. */
+  draftsStored: Promise<void> = Promise.resolve();
 
+  private views: RecordingView[] = [];
+  private transcripts: (TopicView & { kind: 'transcript'; sources: Set<string> })[] = [];
+  private history: History = NO_CHANGES;
+  private draftsRead?: Promise<void>;
+  /** Stored drafts that could not be read must not be written over. */
+  private draftsUnreadable = false;
   /** What the last scan found. */
-  private recordings: MicScan['recordings'] = [];
-  /** The recordings `sessions` was made from. Behind `recordings` while a scan reads the statuses. */
+  private recordingFiles: MicScan['recordings'] = [];
+  /** The files `views` was made from. Behind `recordingFiles` while a scan reads the statuses. */
   private listed: MicScan['recordings'] = [];
   private store?: StateStore;
   private scanAgain = false;
   private queue: Task[] = [];
   private running?: Task;
-  /** By `partsKey`. */
-  private parts = new Map<string, KeptParts>();
   /** The running `saveAgain`; `done` never rejects. */
-  private saving?: { sessionId: string; done: Promise<void> };
+  private saving?: { recordings: string[]; done: Promise<void> };
   /** Written transcripts whose status could not be recorded, since the last scan. */
   private recordErrors: string[] = [];
+  private partsError?: string;
   /** Counts the reads of the statuses, so that only the latest one shows its result. */
   private statusReads = 0;
 
   constructor(private readonly deps: AppDeps) {
     super();
+  }
+
+  /** Newest first. */
+  get recordings(): RecordingView[] {
+    const drafts = new Map(this.history.drafts.flatMap((d) => d.recordings.map((r) => [r.key, d.id] as const)));
+    return this.views.map((v) => ({ ...v, draft: drafts.get(v.key) }));
+  }
+
+  /** The drafts, and the transcripts that cover a recording in the folder. */
+  get topics(): TopicView[] {
+    const drafts = this.history.drafts.map((draft): TopicView => ({ kind: 'draft', id: draft.id, draft, missing: draft.recordings.filter((r) => !this.view(r.key)) }));
+    return [...drafts, ...this.transcripts.map(({ sources: _, ...topic }) => topic)];
   }
 
   get busy(): boolean {
@@ -139,33 +187,60 @@ export class AppModel extends EventTarget {
     return this.busy || [...this.unsaved.values()].some((u) => !u.downloaded);
   }
 
+  /** The job this recording is part of, with the id of its topic. */
+  jobOf(key: string): { id: string; job: Job } | undefined {
+    for (const [id, job] of this.jobs) if (job.recordings.includes(key)) return { id, job };
+    return undefined;
+  }
+
+  private isLocked(key: string): boolean {
+    const found = this.jobOf(key);
+    return !!found && isActive(found.job);
+  }
+
+  private topicIsLocked(id: string): boolean {
+    const job = this.jobs.get(id);
+    return !!job && isActive(job);
+  }
+
+  private view(key: string): RecordingView | undefined {
+    return this.views.find((v) => v.key === key);
+  }
+
   /**
    * Whether `saveAgain` can run now. Not during another save or while a job writes its transcript, since each
-   * rewrites the state; and not while the session itself is queued or running, which writes the same file.
+   * rewrites the state; and not while one of its recordings is queued or running, which writes the same words.
    */
   canSave(key: string): boolean {
     const u = this.unsaved.get(key);
-    const own = u && this.jobs.get(u.transcript.sessionId);
-    const writing = !!this.running && this.jobs.get(this.running.session.id)?.progress?.step === 'writing';
-    return !!u && !this.saving && !writing && (!own || settled(own));
+    const writing = !!this.running && this.jobs.get(this.running.id)?.progress?.step === 'writing';
+    return !!u && !this.saving && !writing && !keysOf(u.transcript).some((k) => this.isLocked(k));
   }
 
-  /** Whether `saveAgain` is writing this session's transcript. */
-  isSaving(id: string): boolean {
-    return this.saving?.sessionId === id;
+  /** Whether `saveAgain` is writing this recording's transcript. */
+  isSaving(key: string): boolean {
+    return !!this.saving?.recordings.includes(key);
   }
 
-  /** How many finished parts the next run of this session reuses. */
-  keptParts(session: Session): number {
-    return [...(this.parts.get(partsKey(recordingsKey(session), SETTINGS))?.values() ?? [])].filter(isFinished).length;
+  /** Whether `transcribeRecording` can run now: neither the recording nor the transcript that covers it is in use. */
+  canTranscribe(key: string): boolean {
+    const { outputFile } = this.view(key) ?? {};
+    return !this.isLocked(key) && !this.isSaving(key) && !(outputFile && this.topicIsLocked(outputFile));
+  }
+
+  /** The finished parts that the next run of this recording reuses, and whether they are lost with the tab. */
+  keptParts(key: string): { finished: number; untilClosed: boolean } {
+    const parts = partsKey(key, SETTINGS);
+    return { finished: this.deps.parts.finished(parts), untilClosed: this.deps.parts.untilClosed(parts) };
   }
 
   setMic(mic: MicDir) {
     this.mic = mic;
     this.store = this.deps.openStore(mic);
     this.scanned = false;
-    this.sessions = [];
-    this.recordings = [];
+    this.views = [];
+    this.transcripts = [];
+    this.recordingFiles = [];
     this.unreadable = [];
     this.scanError = undefined;
     this.statusErrors = [];
@@ -179,13 +254,13 @@ export class AppModel extends EventTarget {
     this.workspace = dir;
     this.dropSettled();
     // What an earlier attempt to save found was about the other folder.
-    for (const [key, u] of this.unsaved) this.unsaved.set(key, { ...u, error: undefined, exists: false });
+    for (const [key, u] of this.unsaved) this.unsaved.set(key, { ...u, error: undefined });
     this.changed();
   }
 
   /** Forgets jobs that ended, because what they say or offer was about an earlier folder or listing. */
   private dropSettled(jobs = [...this.jobs]) {
-    for (const [id, job] of jobs) if (settled(job) && this.jobs.get(id) === job) this.jobs.delete(id);
+    for (const [id, job] of jobs) if (!isActive(job) && this.jobs.get(id) === job) this.jobs.delete(id);
     for (const [key, u] of this.unsaved) if (u.downloaded) this.unsaved.delete(key);
   }
 
@@ -196,6 +271,7 @@ export class AppModel extends EventTarget {
     if (this.scanning) return;
     this.scanning = true;
     this.changed();
+    await (this.draftsRead ??= this.readDrafts());
     while (this.scanAgain) {
       this.scanAgain = false;
       this.scanError = undefined;
@@ -205,8 +281,12 @@ export class AppModel extends EventTarget {
       try {
         const { recordings, unreadable } = await scanMic(this.mic);
         if (this.scanAgain) continue;
-        this.recordings = recordings;
+        this.recordingFiles = recordings;
         this.unreadable = unreadable;
+        this.partsError = await this.deps.parts.load().then(
+          () => undefined,
+          (e: unknown) => `The finished parts of earlier runs could not be read, so transcribing sends them again: ${errorText(e)}`,
+        );
         await this.readStatuses();
         if (this.scanAgain) continue;
         this.dropSettled(before);
@@ -219,61 +299,257 @@ export class AppModel extends EventTarget {
     this.changed();
   }
 
-  /** Lists the sessions with their statuses. It never fails: a status that cannot be read counts as `pending`. */
+  /** Lists the recordings with their statuses. It never fails: a status that cannot be read counts as `pending`. */
   private async readStatuses() {
     const read = ++this.statusReads;
-    const { recordings, workspace } = this;
+    const { recordingFiles, workspace } = this;
     const errors: string[] = [];
     const empty: State = { schemaVersion: 1, updatedAt: this.deps.now().toISOString(), settings: SETTINGS, files: {}, sessions: {} };
     let state = empty;
+    let transcripts: TranscriptFile[] = [];
     try {
       state = (await this.store!.read()) ?? empty;
     } catch (e) {
       errors.push(`The record of finished transcripts could not be read: ${errorText(e)}`);
     }
     try {
-      if (workspace) state = reconcileFromTranscripts(await readTranscripts(workspace), state, Object.fromEntries(recordings.map((r) => [r.name, r])));
+      if (workspace) transcripts = await readTranscripts(workspace);
     } catch (e) {
       errors.push(`The transcripts folder could not be read: ${errorText(e)}`);
     }
     if (read !== this.statusReads) return;
-    this.statusErrors = [...errors, ...this.recordErrors];
-    this.listed = recordings;
-    this.sessions = groupSessions(recordings, SETTINGS.sessionGapSec).map((session) => {
+    state = reconcileFromTranscripts(transcripts, state, Object.fromEntries(recordingFiles.map((r) => [r.name, r])));
+    this.statusErrors = [...errors, ...(this.partsError ? [this.partsError] : []), ...this.recordErrors];
+    this.listed = recordingFiles;
+    /** The files whose words are in a transcript. A new recording under a reused name is not among them. */
+    const covered = new Set<string>();
+    this.views = groupSessions(recordingFiles, SETTINGS.sessionGapSec).map((session) => {
       const statuses = session.files.map((f) => recordingStatus(f, state.files[f.name]));
-      const done = statuses.every((s) => s === 'transcribed' || s === 'incomplete');
+      const isDone = (s: (typeof statuses)[number]) => s === 'transcribed' || s === 'incomplete';
+      session.files.forEach((f, i) => isDone(statuses[i]!) && covered.add(f.name));
+      const done = statuses.every(isDone);
       return {
+        key: recordingKey(session.files),
         session,
         status: !done ? 'pending' : statuses.includes('incomplete') ? 'notes' : 'transcribed',
         outputFile: done ? (state.files[session.files[0]!.name]?.outputFile ?? undefined) : undefined,
       };
     });
+    this.transcripts = transcripts.flatMap(({ fileName, title, extendable, sources }) => {
+      const names = new Set(sources.map((s) => s.name));
+      const recordings = this.views.filter((v) => v.session.files.some((f) => names.has(f.name) && covered.has(f.name))).map((v) => v.key);
+      const complete = [...names].every((n) => covered.has(n));
+      return recordings.length ? [{ kind: 'transcript' as const, id: fileName, title, extendable, recordings, complete, sources: names }] : [];
+    });
   }
 
-  async transcribe(id: string, opts: { overwrite?: boolean } = {}): Promise<void> {
-    const session = this.sessions.find((s) => s.session.id === id)?.session;
-    const current = this.jobs.get(id)?.state;
-    if (!session || !this.mic || current === 'queued' || current === 'running' || this.isSaving(id)) return;
-    if (!this.workspace) return this.setJob(id, { state: 'failed', error: 'Choose the folder for the transcripts first.' });
-    if (!this.deps.apiKey()) return this.setJob(id, { state: 'failed', error: 'Enter your Gemini API key first.' });
-    const { listed: recordings, store } = this;
-    let { workspace } = this;
-    // Set before the first await, so a second click does not queue the session twice.
-    this.setJob(id, { state: 'queued' });
+  // Drafts
+
+  private async readDrafts() {
     try {
-      let exists = !opts.overwrite && (await transcriptExists(workspace, transcriptFileName(id)));
-      // Another folder was chosen meanwhile, and the answer is about the old one.
-      while (workspace !== this.workspace) exists = await transcriptExists((workspace = this.workspace), transcriptFileName(id));
-      if (exists) return this.setJob(id, { state: 'exists', fileName: transcriptFileName(id) });
+      this.history = { drafts: await this.deps.topics.read(), past: [] };
     } catch (e) {
-      return this.setJob(id, { state: 'failed', error: errorText(e) });
+      this.draftsUnreadable = true;
+      this.draftsError = `The topics you prepared earlier could not be read: ${errorText(e)}. They are left as they are, and the recordings are listed without them. A topic you prepare now lasts until you close this tab.`;
     }
-    if (this.jobs.get(id)?.state !== 'queued') return;
-    this.queue.push({ session, overwrite: !!opts.overwrite, recordings, store: store!, workspace, controller: new AbortController() });
+  }
+
+  private setHistory(history: History) {
+    if (history === this.history) return;
+    const { drafts } = history;
+    const store = drafts !== this.history.drafts && !this.draftsUnreadable;
+    this.history = history;
+    if (store) {
+      // One after another, so that the latest change is the one that stays.
+      this.draftsStored = this.draftsStored
+        .then(() => this.deps.topics.write(drafts))
+        .then(
+          () => undefined,
+          (e: unknown) => `The topics you prepare last only until you close this tab, because the browser could not store them: ${errorText(e)}`,
+        )
+        .then((error) => {
+          if (error === this.draftsError) return;
+          this.draftsError = error;
+          this.changed();
+        });
+    }
+    this.changed();
+  }
+
+  private change(drafts: Draft[]) {
+    this.setHistory(changed(this.history, drafts));
+  }
+
+  /**
+   * Puts recordings into a draft: the one with the id `to.draft`, the one that adds to the finished topic
+   * `to.transcript`, or a new one. Returns its id, or undefined when it cannot be: a recording or the topic is locked
+   * by a job, the recording is not in the folder, or the transcript cannot take it.
+   */
+  assign(keys: string[], to: { draft?: string; transcript?: string; name?: string } = {}): string | undefined {
+    const views = keys.map((k) => this.view(k)).filter((v) => v !== undefined);
+    if (views.length === 0 || views.length < keys.length || keys.some((k) => this.isLocked(k))) return undefined;
+    const { drafts } = this.history;
+    let target = drafts.find((d) => d.id === to.draft);
+    if (to.draft !== undefined && !target) return undefined;
+    let { name } = to;
+    if (to.transcript !== undefined) {
+      const topic = this.transcripts.find((t) => t.id === to.transcript);
+      if (!topic?.extendable || views.some((v) => v.session.files.some((f) => topic.sources.has(f.name)))) return undefined;
+      target = drafts.find((d) => d.extends === topic.id);
+      name ??= nameFromTitle(topic.title);
+    }
+    if (target && this.topicIsLocked(target.id)) return undefined;
+    const id = target?.id ?? crypto.randomUUID();
+    const recordings = views.map(({ key, session: s }) => ({ key, startedAtMs: s.startedAtMs, durationSec: (s.endedAtMs - s.startedAtMs) / 1000 }));
+    this.change(assign(drafts, recordings, { id, name, extends: to.transcript }));
+    return id;
+  }
+
+  /** Takes recordings out of their drafts. */
+  unassign(keys: string[]): void {
+    this.change(remove(this.history.drafts, keys.filter((k) => !this.isLocked(k))));
+  }
+
+  rename(id: string, name: string): void {
+    if (!this.topicIsLocked(id)) this.change(rename(this.history.drafts, id, name));
+  }
+
+  discard(id: string): void {
+    if (!this.topicIsLocked(id)) this.change(discard(this.history.drafts, id));
+  }
+
+  get canUndo(): boolean {
+    return this.history.past.length > 0;
+  }
+
+  /** Takes back the last change to the drafts. Starting a transcription forgets the changes before it. */
+  undo(): void {
+    this.setHistory(undone(this.history));
+  }
+
+  // Jobs
+
+  /**
+   * Transcribes one recording: as a topic of its own, with the draft it is in, or, when a transcript covers it, again
+   * after a question.
+   */
+  async transcribeRecording(key: string): Promise<void> {
+    const recording = this.recordings.find((r) => r.key === key);
+    if (!recording || !this.canTranscribe(key)) return;
+    const { status, outputFile, draft } = recording;
+    if (status !== 'pending' && outputFile) return this.ask(outputFile, [key], (files, dir) => replacementFor(outputFile, files, dir));
+    // Checked before there is a draft, so that a click without a key leaves none behind.
+    if (!this.ready(key, [key])) return;
+    return this.transcribe(draft ?? this.assign([key])!);
+  }
+
+  /**
+   * Transcribes a draft, or a finished topic again after a question. A draft needs the question as well when a
+   * transcript in the folder already covers one of its files: the list may not know that transcript yet, and a
+   * copied file counts as another recording although its words are there.
+   */
+  async transcribe(id: string): Promise<void> {
+    return this.start(id, false);
+  }
+
+  private async start(id: string, confirmed: boolean): Promise<void> {
+    if (this.topicIsLocked(id)) return;
+    const draft = this.history.drafts.find((d) => d.id === id);
+    if (draft) {
+      const keys = draft.recordings.map((r) => r.key);
+      if (keys.some((k) => !this.view(k))) return this.fail(id, keys, 'A recording of this topic is not on the microphone. Connect it, or remove the recording from the topic.');
+      const destination: Target = draft.extends === undefined ? { kind: 'new' } : { kind: 'extend', fileName: draft.extends };
+      if (!confirmed) {
+        if (!this.ready(id, keys)) return;
+        const found = await this.transcriptOf(keys, draft.extends).then(
+          (fileName) => ({ fileName }),
+          (e: unknown) => ({ error: `The transcripts folder could not be read: ${errorText(e)}` }),
+        );
+        // A second click came first, or the draft was changed meanwhile.
+        if (keys.some((k) => this.isLocked(k)) || !this.history.drafts.includes(draft)) return;
+        if ('error' in found) return this.fail(id, keys, found.error);
+        if (found.fileName !== undefined) return this.setJob(id, { state: 'exists', recordings: keys, fileName: found.fileName, question: destination });
+      }
+      return this.enqueue({ id, recordings: keys, name: draft.name, draft: id, destination });
+    }
+    const topic = this.transcripts.find((t) => t.id === id);
+    if (topic?.complete) return this.ask(id, topic.recordings, (files, dir) => openTarget({ kind: 'replaceFile', fileName: id }, files, dir));
+  }
+
+  /** A transcript now in the folder, other than `except`, that covers a file of these recordings. */
+  private async transcriptOf(keys: string[], except: string | undefined): Promise<string | undefined> {
+    const names = new Set(keys.flatMap((k) => this.view(k)!.session.files.map((f) => f.name)));
+    let workspace: DirHandle;
+    let transcripts: TranscriptFile[];
+    do transcripts = await readTranscripts((workspace = this.workspace!));
+    while (workspace !== this.workspace);
+    return transcripts.find((t) => t.fileName !== except && t.sources.some((s) => names.has(s.name)))?.fileName;
+  }
+
+  /** Asks before recordings are transcribed again, because that costs money and can discard edits. */
+  private async ask(fileName: string, keys: string[], place: (files: { name: string }[], dir: DirHandle) => Promise<Target>): Promise<void> {
+    const blocked = () => this.topicIsLocked(fileName) || keys.some((k) => this.isLocked(k) || this.isSaving(k));
+    if (blocked() || !this.ready(fileName, keys)) return;
+    const files = keys.flatMap((k) => this.view(k)!.session.files);
+    try {
+      let workspace: DirHandle;
+      let question: Target;
+      // Asked again when another folder was chosen meanwhile, because the answer is about the old one.
+      do question = await place(files, (workspace = this.workspace!));
+      while (workspace !== this.workspace);
+      if (!blocked()) this.setJob(fileName, { state: 'exists', recordings: keys, fileName, question });
+    } catch (e) {
+      if (!blocked()) this.fail(fileName, keys, errorText(e));
+    }
+  }
+
+  /** Answers the question of a job in the state `exists` with yes. */
+  async confirm(id: string): Promise<void> {
+    const job = this.jobs.get(id);
+    if (job?.state !== 'exists' || job.recordings.some((k) => this.isLocked(k) || this.isSaving(k))) return;
+    if (!this.ready(id, job.recordings)) return;
+    const { drafts } = this.history;
+    if (drafts.some((d) => d.id === id)) return this.start(id, true);
+    if (job.question!.kind === 'new') {
+      const draft = this.assign(job.recordings);
+      return draft === undefined ? undefined : this.start(draft, true);
+    }
+    // A failed run can have left a draft of just these recordings; it is finished with this job.
+    const draft = drafts.find((d) => d.extends === undefined && d.recordings.every((r) => job.recordings.includes(r.key)))?.id;
+    const name = nameFromTitle(this.transcripts.find((t) => t.id === id)?.title ?? null);
+    this.enqueue({ id, recordings: job.recordings, name, draft, destination: job.question! });
+  }
+
+  /** Forgets a question or the message of a job that ended. */
+  dismiss(id: string): void {
+    if (this.topicIsLocked(id) || !this.jobs.delete(id)) return;
+    this.changed();
+  }
+
+  /** Whether everything is there that a job needs; if not, the job says what is missing. */
+  private ready(id: string, keys: string[]): boolean {
+    if (!this.mic || keys.some((k) => !this.view(k))) return false;
+    const missing = !this.workspace ? 'Choose the folder for the transcripts first.' : !this.deps.apiKey() ? 'Enter your Gemini API key first.' : undefined;
+    if (missing) this.fail(id, keys, missing);
+    return missing === undefined;
+  }
+
+  private enqueue(task: Pick<Task, 'id' | 'recordings' | 'name' | 'destination' | 'draft'>): void {
+    const { id, recordings } = task;
+    if (this.topicIsLocked(id) || recordings.some((k) => this.isLocked(k) || this.isSaving(k)) || !this.ready(id, recordings)) return;
+    const input = recordings.map((k) => ({
+      files: this.view(k)!.session.files.map((f) => {
+        const r = this.listed.find((x) => x.name === f.name)!;
+        return { name: f.name, blob: r.file, header: r.header, startedAtMs: f.startedAtMs };
+      }),
+    }));
+    this.history = { ...this.history, past: [] };
+    this.queue.push({ ...task, input, store: this.store!, workspace: this.workspace!, controller: new AbortController() });
+    this.setJob(id, { state: 'queued', recordings });
     if (!this.running) void this.runQueue();
   }
 
-  /** Whether a session's job can still be cancelled: not once its transcript is being written. */
+  /** Whether a job can still be cancelled: not once its transcript is being written. */
   canCancel(id: string): boolean {
     const job = this.jobs.get(id);
     return job?.state === 'queued' || (job?.state === 'running' && job.progress?.step !== 'writing');
@@ -281,9 +557,9 @@ export class AppModel extends EventTarget {
 
   cancel(id: string): void {
     if (!this.canCancel(id)) return;
-    if (this.running?.session.id === id) return this.running.controller.abort();
-    this.queue = this.queue.filter((t) => t.session.id !== id);
-    this.setJob(id, { state: 'cancelled' });
+    if (this.running?.id === id) return this.running.controller.abort();
+    this.queue = this.queue.filter((t) => t.id !== id);
+    this.setJob(id, { state: 'cancelled', recordings: this.jobs.get(id)!.recordings });
   }
 
   private async runQueue() {
@@ -294,91 +570,78 @@ export class AppModel extends EventTarget {
   }
 
   private async run(task: Task) {
-    const { session, workspace, store, recordings, controller } = task;
-    const { id } = session;
+    const { id, recordings, input, workspace, store, controller, destination, draft } = task;
     const { signal } = controller;
-    if (!this.deps.isOnline()) return this.setJob(id, { state: 'failed', error: 'You are offline. Transcribing needs the internet.' });
-    this.setJob(id, { state: 'running' });
-    const key = recordingsKey(session);
-    const kept: KeptParts = this.parts.get(partsKey(key, SETTINGS)) ?? new Map();
-    this.parts.set(partsKey(key, SETTINGS), kept);
-    const retry = (running: boolean) => (r: Retry) => this.setJob(id, { ...this.jobs.get(id)!, retry: { ...r, running } });
+    if (!this.deps.isOnline()) return this.fail(id, recordings, 'You are offline. Transcribing needs the internet.');
+    const running = (more: Partial<Job> = {}) => this.setJob(id, { state: 'running', recordings, ...more });
+    running();
+    const retry = (sent: boolean) => (r: Retry) => running({ progress: this.jobs.get(id)?.progress, retry: { ...r, running: sent } });
     let finished: FinishedTranscript | undefined;
-    let written = false;
-    let recordError: unknown;
+    let file: WrittenTranscript;
     try {
-      const write = workspaceWriter(workspace, { overwrite: task.overwrite });
-      await transcribeSession(
-        {
-          id,
-          files: session.files.map((f) => {
-            const r = recordings.find((x) => x.name === f.name)!;
-            return { name: f.name, blob: r.file, header: r.header, startedAtMs: f.startedAtMs };
-          }),
-        },
+      const files = input.flatMap((r) => r.files);
+      const target = await openTarget(destination, files, workspace).catch((e: unknown) => {
+        throw e instanceof NotExtendableError ? new Error(`${e.message} Nothing was sent to Google.`) : e;
+      });
+      const results = await transcribeTopic(
+        input,
         SETTINGS,
         {
           encode: this.deps.encode,
           transcribe: geminiTranscriber({ apiKey: this.deps.apiKey(), sleep: this.deps.sleep, onRetry: retry(false), onRetryStart: retry(true) }, this.deps.fetch),
-          writeTranscript: async (name, text) => {
-            // Both saves read and rewrite the state, so they must not overlap.
-            await this.saving?.done;
-            await write(name, text);
-            written = true;
-          },
-          store,
-          now: this.deps.now,
         },
-        {
-          policy: DEFAULT_LINK_POLICY,
-          model: TRANSCRIBE_MODEL,
-          signal,
-          kept,
-          onProgress: (progress) => this.setJob(id, { state: 'running', progress }),
-          onFinished: (t) => (finished = t),
-        },
+        { policy: DEFAULT_LINK_POLICY, parts: this.deps.parts, signal, onProgress: (progress) => running({ progress }) },
       );
+      finished = { name: task.name, model: TRANSCRIBE_MODEL, recordings: results, target };
+      running({ progress: { step: 'writing' } });
+      // Both saves read and rewrite the state, so they must not overlap.
+      await this.saving?.done;
+      file = await writeTranscript(finished, workspace);
     } catch (e) {
-      if (!written) {
-        if (finished) this.unsaved.set(key, { transcript: finished, store });
-        return this.setJob(id, signal.aborted ? { state: 'cancelled' } : { state: 'failed', error: errorText(e) });
-      }
-      recordError = e;
+      if (finished) this.unsaved.set(recordings.join(), { transcript: finished, store, draft });
+      return signal.aborted ? this.setJob(id, { state: 'cancelled', recordings }) : this.fail(id, recordings, errorText(e));
     }
-    this.setJob(id, { state: 'done', fileName: finished!.fileName });
-    await this.afterWrite(finished!, recordError);
+    await this.afterWrite(finished, file, store, draft);
+    this.setJob(id, { state: 'done', recordings, fileName: file.fileName });
   }
 
+  // Finished transcripts that are not saved
+
   /**
-   * Writes an unsaved transcript into the target folder and records its status, without a new request. A file of
-   * its name there is replaced only with `overwrite`; without it, `exists` is set, and the screen asks.
+   * Writes an unsaved transcript into the target folder and records its status, without a new request. With `asNew`,
+   * recordings that were meant for an existing file become a topic file of their own.
    */
-  async saveAgain(key: string, opts: { overwrite?: boolean } = {}): Promise<void> {
+  async saveAgain(key: string, opts: { asNew?: boolean } = {}): Promise<void> {
     const u = this.unsaved.get(key);
     if (!u || !this.workspace || !this.canSave(key)) return;
-    const { sessionId } = u.transcript;
-    // The failure it reports is what this repairs.
-    this.jobs.delete(sessionId);
-    const done = this.save(key, u, this.workspace, !!opts.overwrite);
-    this.saving = { sessionId, done };
+    const recordings = keysOf(u.transcript);
+    // The failure they report is what this repairs.
+    for (const [id, job] of this.jobs) if (overlap(job.recordings, recordings)) this.jobs.delete(id);
+    const done = this.save(key, opts.asNew ? { ...u, transcript: { ...u.transcript, target: { kind: 'new' } } } : u, this.workspace);
+    this.saving = { recordings, done };
     this.changed();
     await done;
     this.saving = undefined;
     this.changed();
   }
 
-  private async save(key: string, u: Unsaved, workspace: DirHandle, overwrite: boolean) {
-    const { transcript, store } = u;
+  private async save(key: string, { transcript, store, draft }: Unsaved, workspace: DirHandle) {
+    let file: WrittenTranscript;
     try {
-      await workspaceWriter(workspace, { overwrite })(transcript.fileName, transcript.text);
+      file = await writeTranscript(transcript, workspace);
     } catch (e) {
-      const exists = e instanceof TranscriptExistsError;
-      // Another folder may have been chosen meanwhile; `exists` would then let its file be replaced unasked.
-      if (workspace === this.workspace) this.unsaved.set(key, { ...(this.unsaved.get(key) ?? u), exists, error: exists ? undefined : errorText(e) });
+      // Another folder may have been chosen meanwhile; the reason is about the old one.
+      const u = this.unsaved.get(key);
+      if (u && workspace === this.workspace) this.unsaved.set(key, { ...u, error: errorText(e) });
       return;
     }
-    const recordError = await recordTranscript(transcript, SETTINGS, store, this.deps.now()).then(() => undefined, (e: unknown) => e);
-    await this.afterWrite(transcript, recordError);
+    await this.afterWrite(transcript, file, store, draft);
+  }
+
+  /** An unsaved transcript as a complete topic file of its own, for the download. */
+  asFile(key: string): { fileName: string; text: string } | undefined {
+    const t = this.unsaved.get(key)?.transcript;
+    return t && { fileName: topicFileName(t, t.recordings), text: renderTopic(t, t.recordings) };
   }
 
   /** The user has the transcript as a download, so closing the tab no longer loses it. */
@@ -389,19 +652,32 @@ export class AppModel extends EventTarget {
   }
 
   /**
-   * A transcript is written: drops what was kept in case it is not, and reads the statuses anew. An unsaved
-   * transcript goes also when the written one covers all its files and more, as after a session gained a file.
+   * A transcript is written: records its recordings, drops what was kept in case it is not, and reads the statuses
+   * anew. It never fails. An unsaved transcript goes also when the written one covers all its files and more, as
+   * after a recording gained a file.
    */
-  private async afterWrite(written: FinishedTranscript, recordError: unknown) {
-    const files = new Set(written.files.map(fileKey));
-    for (const [key, u] of this.unsaved) if (u.transcript.files.every((f) => files.has(fileKey(f)))) this.unsaved.delete(key);
-    this.parts.delete(partsKey(filesKey(written.files), SETTINGS));
-    if (recordError !== undefined) this.recordErrors.push(`${written.fileName} was written, but its status could not be recorded: ${errorText(recordError)}`);
+  private async afterWrite(t: FinishedTranscript, file: WrittenTranscript, store: StateStore, draft: string | undefined) {
+    const { fileName } = file;
+    const keys = keysOf(t);
+    const files = new Set(t.recordings.flatMap((r) => r.files.map(fileKey)));
+    for (const [key, u] of this.unsaved) if (u.transcript.recordings.every((r) => r.files.every((f) => files.has(fileKey(f))))) this.unsaved.delete(key);
+    if (draft !== undefined) this.setHistory(written(this.history, draft, keys, fileName));
+    await recordTranscript(t, file, SETTINGS, store, this.deps.now()).catch((e: unknown) =>
+      this.recordErrors.push(`${fileName} was written, but its status could not be recorded: ${errorText(e)}`),
+    );
+    // Parts that cannot be deleted go after 30 days.
+    await this.deps.parts.drop(keys.map((k) => partsKey(k, SETTINGS))).catch(() => {});
     await this.readStatuses();
     this.changed();
   }
 
+  private fail(id: string, recordings: string[], error: string) {
+    this.setJob(id, { state: 'failed', recordings, error });
+  }
+
   private setJob(id: string, job: Job) {
+    // What an earlier job says about one of these recordings is outdated.
+    for (const [other, { recordings }] of this.jobs) if (other !== id && overlap(recordings, job.recordings)) this.jobs.delete(other);
     this.jobs.set(id, job);
     this.changed();
   }
