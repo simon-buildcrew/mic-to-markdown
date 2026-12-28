@@ -32,7 +32,9 @@ describe('audible', () => {
   });
 
   it('is not misled by a constant offset, leaves silence silent, and drops values that are no numbers', () => {
-    expect(rms(audible([speech(0.002).map((v) => v + 0.2)], RATE)[0]!, RATE)).toBeGreaterThan(0.08);
+    const [out] = audible([speech(0.002).map((v) => v + 0.2)], RATE);
+    const mean = out!.reduce((n, v) => n + v, 0) / out!.length;
+    expect(rms(out!.map((v) => v - mean))).toBeGreaterThan(0.08);
     expect(peak(audible([new Float32Array(RATE)], RATE)[0]!)).toBe(0);
     const broken = speech(0.1);
     broken[5] = NaN;

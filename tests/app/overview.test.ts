@@ -44,6 +44,15 @@ describe('the letter of a topic', () => {
     expect(letterOf([draft('one', [['b', 12]]), file('a_transkript.md', ['a']), draft('three', [['c', 15]])])).toEqual({ one: 'B', 'a_transkript.md': 'A', three: 'C' });
   });
 
+  it('is a new one for a topic that sends a recording of a finished topic again, and the recording shows that one', () => {
+    const letters = new Letters();
+    const recordings = [view('a', 9, { status: 'transcribed', outputFile: 'a_transkript.md' })];
+    overview(recordings, [file('a_transkript.md', ['a'])], letters);
+    const { topics, topicOf } = overview(recordings, [draft('again', [['a', 9]]), file('a_transkript.md', ['a'])], letters);
+    expect(topics.map((t) => t.letter).sort()).toEqual(['A', 'B']);
+    expect(topicOf.get('a')).toMatchObject({ letter: 'B', draft: { id: 'again' } });
+  });
+
   it('goes on after Z', () => {
     const topics = Array.from({ length: 28 }, (_, i) => draft(`d${i}`, [[`k${i}`, 0]]));
     expect(overview([], topics, new Letters()).topics.map((t) => t.letter)).toEqual(expect.arrayContaining(['Z', '27', '28']));
