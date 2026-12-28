@@ -79,6 +79,7 @@ export class AppModel extends EventTarget {
 
   private recordings: MicScan['recordings'] = [];
   private store?: StateStore;
+  private scanAgain = false;
   private queue: Task[] = [];
   private running?: Task;
 
@@ -103,24 +104,29 @@ export class AppModel extends EventTarget {
     this.changed();
   }
 
+  /** Reads the mic folder. A call during a scan makes that scan start over, so it ends with the folders now chosen. */
   async scan(): Promise<void> {
-    const { mic } = this;
-    if (!mic || this.scanning) return;
+    if (!this.mic) return;
+    this.scanAgain = true;
+    if (this.scanning) return;
     this.scanning = true;
-    this.scanError = undefined;
     this.changed();
-    try {
-      const { recordings, unreadable } = await scanMic(mic);
-      this.recordings = recordings;
-      this.unreadable = unreadable;
-      await this.readStatuses();
-      this.scanned = true;
-    } catch (e) {
-      this.scanError = message(e);
-    } finally {
-      this.scanning = false;
-      this.changed();
+    while (this.scanAgain) {
+      this.scanAgain = false;
+      this.scanError = undefined;
+      try {
+        const { recordings, unreadable } = await scanMic(this.mic);
+        if (this.scanAgain) continue;
+        this.recordings = recordings;
+        this.unreadable = unreadable;
+        await this.readStatuses();
+        this.scanned = true;
+      } catch (e) {
+        this.scanError = message(e);
+      }
     }
+    this.scanning = false;
+    this.changed();
   }
 
   private async readStatuses() {

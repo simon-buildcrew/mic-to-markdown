@@ -72,6 +72,17 @@ describe('AppModel', () => {
     expect(t.status()[MORNING]).toBe('notes');
   });
 
+  it('reads again when a folder is chosen while a scan is running', async () => {
+    const t = await setup();
+    const other = 'audio_261228_090000_orig.wav';
+    const first = t.model.scan();
+    t.model.setMic(fakeMic({ [other]: wav(other) }));
+    t.workspace.files.set('x_transkript.md', `---\nmodel: m\nsource_files:\n  - ${other}\n---\nHello`);
+    await Promise.all([first, t.model.scan()]);
+    expect(t.status()).toEqual({ '2026-12-28_09-00': 'transcribed' });
+    expect(t.model.scanning).toBe(false);
+  });
+
   it('runs queued sessions one after another', async () => {
     let release = () => {};
     const t = await setup({ encode: () => new Promise((r) => (release = () => r(new Uint8Array([1])))) });

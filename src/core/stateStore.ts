@@ -7,6 +7,7 @@
 //   this browser's own records go to IndexedDB and are shown together with it.
 
 import { isNotFound, type DirHandle } from './fs';
+import { idbRequest } from './idb';
 import type { FileRecord, SessionRecord, Settings, State } from './types';
 
 export const STATE_FILE = 'transcribe-state.json';
@@ -193,23 +194,6 @@ export function micFolderStore(dir: DirHandle): StateStore {
   };
 }
 
-function openDb(name: string): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open(name, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore('state');
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-function idbRequest<T>(db: IDBDatabase, mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const req = run(db.transaction('state', mode).objectStore('state'));
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
 const timeOf = (iso: string | null | undefined) => (iso ? Date.parse(iso) : -Infinity);
 const later = (a: FileRecord, b: FileRecord) => (timeOf(b.transcribedAt) > timeOf(a.transcribedAt) ? b : a);
 
@@ -227,15 +211,14 @@ function mergeStates(mic: State | null, local: State | null): State | null {
 }
 
 export function fallbackStore(mic: DirHandle, dbName: string): StateStore {
-  const db = openDb(dbName);
   return {
     async read() {
-      const local = (await idbRequest(await db, 'readonly', (s) => s.get('state'))) as State | undefined;
+      const local = (await idbRequest(dbName, 'state', 'readonly', (s) => s.get('state'))) as State | undefined;
       return mergeStates(await readStateFile(mic), local ?? null);
     },
     async write(state) {
       const clean = JSON.parse(serializeState(state)) as State;
-      await idbRequest(await db, 'readwrite', (s) => s.put(clean, 'state'));
+      await idbRequest(dbName, 'state', 'readwrite', (s) => s.put(clean, 'state'));
     },
   };
 }

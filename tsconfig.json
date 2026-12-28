@@ -10,7 +10,7 @@
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["vite/client"]
+    "types": ["vite/client", "wicg-file-system-access"]
   },
   "include": ["src", "tests", "probes/**/*.probe.ts"]
 }

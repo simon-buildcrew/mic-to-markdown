@@ -3,12 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <title>Mic-to-Markdown</title>
+<style>
+  :root {
+    --page: #f6f6f4; --card: #ffffff; --ink: #1d1f21; --muted: #5d6368; --line: #d5d7d9;
+    --accent: #1f5fbf; --on-accent: #ffffff; --good: #1c7044; --warn: #8a5300; --bad: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #17191b; --card: #212427; --ink: #e8eaec; --muted: #a2a9af; --line: #3b4045;
+      --accent: #8ab4f8; --on-accent: #10213c; --good: #7fd1a0; --warn: #f0b65c; --bad: #ff9a92;
+    }
+  }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+  footer { max-width: 860px; margin: 0 auto; padding: 0 16px 32px; font-size: 0.875rem; }
+  footer a { color: var(--muted); }
+</style>
 </head>
 <body>
-<h1>Mic-to-Markdown</h1>
-<p>Transcribes recordings from a USB-C microphone into Markdown, in the browser. Under construction.</p>
-<p><a href="m1-android-probe.html">Folder access probe</a></p>
+<mic-app></mic-app>
+<footer><a href="m1-android-probe.html">Folder access probe</a></footer>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>

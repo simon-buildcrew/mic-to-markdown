@@ -343,4 +343,4 @@ The check of its Gemini and ffmpeg.wasm claims is `~/workspace/simon/mic-to-mark
 
 ## Not in this milestone
 
-UI, PWA shell and service worker. The deploy workflow stays as it is, serving the probe page.
+UI, PWA shell and service worker; they are planned in [milestone 3](2026-12-18-1757-milestone-3-ui-pwa.md).

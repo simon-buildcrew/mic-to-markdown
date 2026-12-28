@@ -4,7 +4,7 @@ date: 2026-12-18
 updated: 2026-12-28
 code_repo: simon-buildcrew/mic-to-markdown
 code_sha: see the commit that last changed this file
-status: reviewed; first version being built
+status: first version built; Simon's test with real recordings is next
 ---
 
 # Milestone 3: the app's screens

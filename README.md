@@ -10,6 +10,17 @@ A static web app for Chrome and Edge that turns recordings from an Insta360 Mic 
 
 Everything runs in the browser. The Gemini API key stays in the browser's local storage.
 
+## Use it
+
+Open https://simon-buildcrew.github.io/mic-to-markdown/ in Chrome or Edge on a computer.
+
+1. Connect the microphone and choose its folder under "Recordings". A folder with copied WAV files works too. The app opens it read-only and cannot change or delete a recording.
+2. Choose the folder for the Markdown files under "Transcripts".
+3. Enter a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
+4. Press "Transcribe" on a session and keep the tab open until the file name appears.
+
+The audio is sent to Google. Transcribe only conversations whose participants agreed to that.
+
 ## Development
 
 ```sh
@@ -18,7 +29,7 @@ npx pnpm@12.26.0 test
 npx pnpm@12.26.0 dev
 ```
 
-The encoder's tests run ffmpeg.wasm in a headless Chromium, outside CI:
+The tests of the encoder and of the whole screen run in a headless Chromium, outside CI:
 
 ```sh
 npx pnpm@12.26.0 exec playwright install chromium-headless-shell
