@@ -438,19 +438,20 @@ export async function transcribeSession(
   return { fileName };
 }
 
+/** Whether the folder holds this transcript. An empty file does not count: a failed write leaves one behind. */
+export async function transcriptExists(dir: DirHandle, fileName: string): Promise<boolean> {
+  try {
+    return (await (await dir.getFileHandle(fileName)).getFile()).size > 0;
+  } catch (e) {
+    if (isNotFound(e)) return false;
+    throw e;
+  }
+}
+
 /** Writes transcripts into the connected workspace folder. */
 export function workspaceWriter(dir: DirHandle, opts: { overwrite?: boolean } = {}) {
   return async (fileName: string, text: string): Promise<void> => {
-    if (!opts.overwrite) {
-      let size = 0;
-      try {
-        size = (await (await dir.getFileHandle(fileName)).getFile()).size;
-      } catch (e) {
-        if (!isNotFound(e)) throw e;
-      }
-      // An empty file holds no transcript: a write that failed after creating it leaves one behind.
-      if (size > 0) throw new TranscriptExistsError(fileName);
-    }
+    if (!opts.overwrite && (await transcriptExists(dir, fileName))) throw new TranscriptExistsError(fileName);
     const w = await (await dir.getFileHandle(fileName, { create: true })).createWritable();
     await w.write(text);
     await w.close();

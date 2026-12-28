@@ -49,6 +49,8 @@ function describeLink(l: SpeakerLink): string {
   return `  - "chunk ${l.chunkIndex + 1}: ${l.speaker} = ${l.label} (${how})"`;
 }
 
+export const transcriptFileName = (sessionId: string) => `${sessionId}_transkript.md`;
+
 export function renderMarkdown(s: TranscriptSession, words: Word[], meta: TranscriptMeta): { fileName: string; text: string } {
   const start = new Date(s.startedAtMs);
   const lines = [
@@ -93,5 +95,5 @@ export function renderMarkdown(s: TranscriptSession, words: Word[], meta: Transc
   }
   flushWarnings(Infinity);
 
-  return { fileName: `${s.id}_transkript.md`, text: lines.join('\n') };
+  return { fileName: transcriptFileName(s.id), text: lines.join('\n') };
 }
