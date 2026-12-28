@@ -91,6 +91,24 @@ export function groupSessions(files: RecordingFile[], gapSec: number): Session[]
   return sessions.reverse();
 }
 
+/** Files of one recording can overlap by a moment: names carry whole seconds, and lengths are rounded. */
+const OVERLAP_TOLERANCE_SEC = 5;
+
+/**
+ * The names of the session's files that hold the same time as another one, such as a mono and a stereo file of
+ * one recording. Files are transcribed one after another, so speech in both appears twice in the transcript.
+ */
+export function overlappingFiles(s: Session): string[] {
+  const names = new Set<string>();
+  /** Of the files so far, the one that ends last. */
+  let latest: PlacedFile | undefined;
+  for (const f of s.files) {
+    if (latest && latest.endedAtMs - f.startedAtMs > OVERLAP_TOLERANCE_SEC * 1000) names.add(latest.name).add(f.name);
+    if (!latest || f.endedAtMs > latest.endedAtMs) latest = f;
+  }
+  return [...names];
+}
+
 /** One session holding both sessions' files, under the id of the one that starts first. */
 export function mergeSessions(a: Session, b: Session): Session {
   const first = a.startedAtMs <= b.startedAtMs ? a : b;

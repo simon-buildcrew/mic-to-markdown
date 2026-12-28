@@ -321,6 +321,26 @@ describe('transcribeChunk', () => {
     expect(f.calls).toHaveLength(2);
   });
 
+  it('names no HTTP status for an unreadable body, since the connection failed and not Gemini', async () => {
+    const seen: (number | undefined)[] = [];
+    const f = fakeFetch([new Response('{"st', { status: 200 }), new Response('{"st', { status: 200 })]);
+    const err = await transcribeChunk(new Uint8Array([1]), { ...OPTS, maxAttempts: 2, onRetry: (r) => seen.push(r.status) }, f.fetchFn).catch((e: unknown) => e);
+    expect(seen).toEqual([undefined]);
+    expect((err as GeminiError).status).toBeUndefined();
+  });
+
+  it('reports the start of a repeated attempt after its wait, and none for the first attempt', async () => {
+    const log: string[] = [];
+    const f = fakeFetch([json(503, {}), json(200, DOC_EXAMPLE)]);
+    const fetchFn: FetchFn = (url, init) => (log.push('request'), f.fetchFn(url, init));
+    await transcribeChunk(
+      new Uint8Array([1]),
+      { ...OPTS, sleep: async () => void log.push('wait'), onRetry: (r) => log.push(`retry ${r.attempt}`), onRetryStart: (r) => log.push(`start ${r.attempt} of ${r.of}`) },
+      fetchFn,
+    );
+    expect(log).toEqual(['request', 'retry 2', 'wait', 'start 2 of 20', 'request']);
+  });
+
   it('stops at once when cancelled while an error response is read, without waiting out the backoff', async () => {
     const controller = new AbortController();
     const fetchFn: FetchFn = async () => {

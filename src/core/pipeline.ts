@@ -5,8 +5,8 @@
 // does not know about, which reconcileFromTranscripts repairs; the reverse order could mark a recording as
 // transcribed with no transcript anywhere, and the cleanup would then delete it.
 
-import { isNotFound, type DirHandle } from './fs';
-import { GeminiError, MAX_ATTEMPTS, isRefusal, transcribeChunk, type FetchFn, type Retry, type TranscriptionOptions } from './geminiClient';
+import { isGone, isNotFound, MIC_UNREACHABLE, type DirHandle } from './fs';
+import { GeminiError, MAX_ATTEMPTS, isRefusal, transcribeChunk, type FetchFn, type RetryEvents, type TranscriptionOptions } from './geminiClient';
 import { renderMarkdown } from './markdown';
 import type { StateStore } from './stateStore';
 import { assembleTranscript, firstAppearance, keptWords, linkPair, sameWord, toWall, type ChunkWords, type LinkPolicy, type Word } from './transcript';
@@ -97,6 +97,17 @@ export interface Part {
   holes: Hole[];
 }
 
+/**
+ * What earlier runs of a session got, by chunk index, so that a run continues where the last one ended. It fits
+ * only a session with the same files, settings and policy.
+ */
+export type KeptParts = Map<number, Part>;
+
+/** How much of a part is missing because Gemini failed a request, in seconds. */
+const failedSec = (p: Part) => p.holes.reduce((n, h) => (h.why === 'failed' ? n + h.toSec - h.fromSec : n), 0);
+
+/** Whether no request of the chunk failed. Otherwise the next run sends it again, which may bring what is missing. */
+export const isFinished = (p: Part) => failedSec(p) === 0;
 
 /** Stretches of more than COVERAGE_GAP_SEC without a word: before the first word, between two, after the last. */
 function silentSpans(words: Word[], durationSec: number): [number, number][] {
@@ -156,11 +167,21 @@ function tieSpeakers(
 export interface RecoverContext {
   blobs: Map<string, Blob>;
   overlapSec: number;
-  deps: PipelineDeps;
+  deps: Pick<PipelineDeps, 'encode' | 'transcribe'>;
   policy: LinkPolicy;
   signal?: AbortSignal;
   /** Called before each request is encoded and before it is sent. */
   onRequest?: (step: 'encoding' | 'transcribing', extra: number) => void;
+}
+
+/** Whether the first bytes a piece takes from each of its files can still be read. */
+async function readable(blobs: Map<string, Blob>, piece: Chunk): Promise<boolean> {
+  try {
+    for (const r of piece.ranges) await blobs.get(r.name)!.slice(r.startByte, r.startByte + 1).arrayBuffer();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -192,7 +213,11 @@ export async function recoverChunk(chunk: Chunk, ctx: RecoverContext): Promise<P
     const n = requests++;
     signal?.throwIfAborted();
     ctx.onRequest?.('encoding', n);
-    const mp3 = await deps.encode(chunkBlob(ctx.blobs, piece), signal);
+    const mp3 = await deps.encode(chunkBlob(ctx.blobs, piece), signal).catch(async (e: unknown) => {
+      signal?.throwIfAborted();
+      // The encoder is what reads the recording, and its error seldom says that the file was the reason.
+      throw isGone(e) || !(await readable(ctx.blobs, piece)) ? new Error(MIC_UNREACHABLE, { cause: e }) : e;
+    });
     signal?.throwIfAborted();
     ctx.onRequest?.('transcribing', n);
     try {
@@ -336,13 +361,68 @@ export function notesOf(chunk: Chunk, index: number, noWords: boolean, holes: Ho
   });
 }
 
+/** A session's transcript with what the state records about it, so that it can be saved later or again. */
+export interface FinishedTranscript {
+  sessionId: string;
+  startedAtMs: number;
+  fileName: string;
+  text: string;
+  model: string;
+  files: {
+    name: string;
+    /** Size and modified time of the file that was transcribed: the cleanup trusts the status only while the
+     * file on the mic still has them. */
+    sizeBytes: number;
+    lastModifiedMs?: number;
+    durationSec: number;
+    /** The notes of the stretches in this file that the transcript lacks; the cleanup asks before deleting a
+     * file that has one. */
+    note: string | null;
+  }[];
+}
+
+/** Marks a transcript's recordings as transcribed. Call it only once the transcript is written. */
+export async function recordTranscript(t: FinishedTranscript, settings: Settings, store: StateStore, at: Date): Promise<void> {
+  const now = at.toISOString();
+  const state: State = (await store.read()) ?? { schemaVersion: 1, updatedAt: now, settings, files: {}, sessions: {} };
+  for (const f of t.files) {
+    const prev = state.files[f.name];
+    state.files[f.name] = {
+      ...prev,
+      sizeBytes: f.sizeBytes,
+      lastModifiedMs: f.lastModifiedMs ?? prev?.lastModifiedMs ?? 0,
+      durationSec: f.durationSec,
+      status: 'transcribed',
+      sessionId: t.sessionId,
+      transcribedAt: now,
+      outputFile: t.fileName,
+      model: t.model,
+      postProcessed: false,
+      errorMessage: f.note,
+    };
+  }
+  state.sessions[t.sessionId] = {
+    startedAt: new Date(t.startedAtMs).toISOString(),
+    sourceFiles: t.files.map((f) => f.name),
+    outputFile: t.fileName,
+    transcribedAt: now,
+  };
+  state.updatedAt = now;
+  await store.write(state);
+}
+
+/**
+ * - `kept`: finished chunks in it are not sent again; every chunk this run gets is added to it, also when the run
+ *   then fails or is cancelled.
+ * - `onFinished`: called with the transcript before it is written, so that it outlives a failed write.
+ */
 export async function transcribeSession(
   s: SessionInput,
   settings: Settings,
   deps: PipelineDeps,
-  opts: { policy: LinkPolicy; model: string; signal?: AbortSignal; onProgress?: (p: Progress) => void },
+  opts: { policy: LinkPolicy; model: string; signal?: AbortSignal; onProgress?: (p: Progress) => void; kept?: KeptParts; onFinished?: (t: FinishedTranscript) => void },
 ): Promise<{ fileName: string }> {
-  const { signal } = opts;
+  const { signal, kept = new Map() as KeptParts } = opts;
   const first = s.files[0];
   if (!first) throw new Error(`session ${s.id} has no files`);
 
@@ -358,8 +438,17 @@ export async function transcribeSession(
 
   const parts: Part[] = [];
   for (const [i, chunk] of chunks.entries()) {
+    const earlier = kept.get(i);
+    if (earlier && isFinished(earlier)) {
+      parts.push(earlier);
+      continue;
+    }
     const onRequest: RecoverContext['onRequest'] = (step, extra) => opts.onProgress?.({ step, chunk: i + 1, of: chunks.length, extra });
-    parts.push(await recoverChunk(chunk, { blobs, overlapSec: settings.chunkOverlapSec, deps, policy: opts.policy, signal, onRequest }));
+    const part = await recoverChunk(chunk, { blobs, overlapSec: settings.chunkOverlapSec, deps, policy: opts.policy, signal, onRequest });
+    // Sent again after a failed request, a chunk can fail worse than before.
+    const best = earlier && failedSec(earlier) < failedSec(part) ? earlier : part;
+    kept.set(i, best);
+    parts.push(best);
   }
   signal?.throwIfAborted();
   const transcribed = parts.map((p) => p.cw);
@@ -402,39 +491,24 @@ export async function transcribeSession(
     { model: opts.model, postProcessed: false, links, warnings },
   );
 
+  const finished: FinishedTranscript = {
+    sessionId: s.id,
+    startedAtMs: first.startedAtMs,
+    fileName,
+    text,
+    model: opts.model,
+    files: s.files.map((f) => ({
+      name: f.name,
+      sizeBytes: f.blob.size,
+      lastModifiedMs: f.blob instanceof File ? f.blob.lastModified : undefined,
+      durationSec: f.header.durationSec,
+      note: notes.get(f.name) ?? null,
+    })),
+  };
+  opts.onFinished?.(finished);
   opts.onProgress?.({ step: 'writing' });
   await deps.writeTranscript(fileName, text);
-
-  const now = deps.now().toISOString();
-  const state: State = (await deps.store.read()) ?? { schemaVersion: 1, updatedAt: now, settings, files: {}, sessions: {} };
-  for (const f of s.files) {
-    const prev = state.files[f.name];
-    state.files[f.name] = {
-      ...prev,
-      // Size and modified time of the file that was transcribed: the cleanup trusts the status only while the
-      // file on the mic still has them.
-      sizeBytes: f.blob.size,
-      lastModifiedMs: f.blob instanceof File ? f.blob.lastModified : (prev?.lastModifiedMs ?? 0),
-      durationSec: f.header.durationSec,
-      status: 'transcribed',
-      sessionId: s.id,
-      transcribedAt: now,
-      outputFile: fileName,
-      model: opts.model,
-      postProcessed: false,
-      // The notes of the stretches in this file that the transcript lacks; the cleanup asks before deleting a
-      // file that has one.
-      errorMessage: notes.get(f.name) ?? null,
-    };
-  }
-  state.sessions[s.id] = {
-    startedAt: new Date(first.startedAtMs).toISOString(),
-    sourceFiles: s.files.map((f) => f.name),
-    outputFile: fileName,
-    transcribedAt: now,
-  };
-  state.updatedAt = now;
-  await deps.store.write(state);
+  await recordTranscript(finished, settings, deps.store, deps.now());
   return { fileName };
 }
 
@@ -463,7 +537,7 @@ export function workspaceWriter(dir: DirHandle, opts: { overwrite?: boolean } = 
  * chunk's first request many, its further requests few.
  */
 export function geminiTranscriber(
-  opts: TranscriptionOptions & { apiKey: string; sleep?: (ms: number) => Promise<void>; onRetry?: (r: Retry) => void },
+  opts: TranscriptionOptions & { apiKey: string; sleep?: (ms: number) => Promise<void> } & RetryEvents,
   fetchFn: FetchFn,
 ): PipelineDeps['transcribe'] {
   return (mp3, _chunk, signal, attempts) => transcribeChunk(mp3, { ...opts, signal, maxAttempts: attempts?.maxAttempts }, fetchFn);

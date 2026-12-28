@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TranscriptExistsError, geminiTranscriber, transcribeSession, workspaceWriter, type PipelineDeps, type Progress, type SessionInput } from '../src/core/pipeline';
+import { TranscriptExistsError, geminiTranscriber, transcribeSession, workspaceWriter, type KeptParts, type PipelineDeps, type Progress, type SessionInput } from '../src/core/pipeline';
 import type { FetchFn } from '../src/core/geminiClient';
 import { FakeDir } from './fixtures/fakeDir';
 import { serializeState, type StateStore } from '../src/core/stateStore';
@@ -430,6 +430,95 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
     expect(t.notes).toEqual([]);
     expect(t.words.map((w) => w.sec)).toEqual(spoken(0, 800));
     expectOnePersonPerLabel(t.words);
+  });
+});
+
+describe('transcribeSession continues after a failure', () => {
+  // Chunks at 0, 240, 480 and 720 s, as above.
+  const SET = { ...SETTINGS, chunkDurationSec: 300, chunkOverlapSec: 60 };
+  const attempt = async (kept: KeptParts, faults: ConversationFaults = {}, signal?: AbortSignal) => {
+    const c = conversation(SET, faults);
+    const error = await transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm', kept, signal }).then(() => null, (e: unknown) => e);
+    return { ...c, error, starts: c.requests.map((r) => r.startSec) };
+  };
+
+  it('starts at the first unfinished chunk, and writes what an uninterrupted run writes', async () => {
+    const kept: KeptParts = new Map();
+    const first = await attempt(kept, { fail: (r) => (r.startSec === 480 ? 400 : undefined) });
+    expect(first.error).toMatchObject({ status: 400 });
+    expect(first.starts).toEqual([0, 240, 480]);
+    const second = await attempt(kept);
+    expect(second.error).toBeNull();
+    expect(second.starts).toEqual([480, 720]);
+    const whole = await attempt(new Map());
+    expect(readTranscript(second.transcript())).toEqual(readTranscript(whole.transcript()));
+  });
+
+  it('keeps the finished chunks when cancelled', async () => {
+    const controller = new AbortController();
+    const kept: KeptParts = new Map();
+    await attempt(kept, { fail: (r) => (r.startSec === 240 ? (controller.abort(), 503) : undefined) }, controller.signal);
+    expect((await attempt(kept)).starts).toEqual([240, 480, 720]);
+  });
+
+  // An outage: the chunk at 240 s gets no answer and would be left out with a note, then the next chunk fails.
+  it('sends a chunk again that got no answer', async () => {
+    const kept: KeptParts = new Map();
+    await attempt(kept, { fail: (r) => (r.startSec === 240 ? 503 : r.startSec === 480 ? 400 : undefined) });
+    const second = await attempt(kept);
+    expect(second.starts).toEqual([240, 480, 720]);
+    expect(readTranscript(second.transcript()).notes).toEqual([]);
+  });
+
+  it('can run again after an outage in which no chunk got an answer', async () => {
+    const kept: KeptParts = new Map();
+    expect((await attempt(kept, { fail: () => 503 })).error).toMatchObject({ status: 503 });
+    const second = await attempt(kept);
+    expect(second.error).toBeNull();
+    expect(second.starts).toEqual([0, 240, 480, 720]);
+  });
+
+  // The chunk at 240 s leaves out 330-540 s, and the request for that stretch fails; the chunk at 480 s fails the
+  // run. The next run sends the chunk at 240 s again, and that gets no answer at all.
+  it('falls back to what an earlier run got for a chunk when sending it again brings less', async () => {
+    const kept: KeptParts = new Map();
+    const isFull = (r: { durationSec: number }) => r.durationSec === 300;
+    await attempt(kept, {
+      drop: (r) => (isFull(r) && r.startSec === 240 ? [330, 540] : undefined),
+      fail: (r) => (r.startSec === 480 ? 400 : !isFull(r) && r.startSec >= 240 && r.startSec < 480 ? 503 : undefined),
+    });
+    const second = await attempt(kept, { fail: (r) => (r.startSec === 240 && isFull(r) ? 503 : undefined) });
+    expect(second.starts).toEqual([240, 480, 720]);
+    const { words, notes } = readTranscript(second.transcript());
+    expect(words.map((w) => w.sec)).toEqual(expect.arrayContaining([300, 310, 328]));
+    expect(notes[0]!.fromSec).toBeGreaterThanOrEqual(328);
+  });
+});
+
+describe('a recording that can no longer be read', () => {
+  // As ffmpeg.wasm fails: it rejects with a string of its own.
+  const deps = (): PipelineDeps => ({ ...fakes().deps, encode: () => Promise.reject('RuntimeError: abort') });
+  const run = (blob: Blob) => {
+    const s = sessionOf([100]);
+    s.files[0]!.blob = blob;
+    return transcribeSession(s, SETTINGS, deps(), { policy: 'cautious', model: 'm' }).catch((e: unknown) => String(e));
+  };
+
+  it('is reported as an unreachable microphone', async () => {
+    const gone = new Blob(['x']);
+    gone.slice = () => ({ arrayBuffer: () => Promise.reject(new DOMException('raw browser text', 'NotReadableError')) }) as Blob;
+    expect(await run(gone)).toMatch(/microphone or its folder is no longer reachable.*Reconnect/);
+  });
+
+  // The mic can be back by the time the encoder's error arrives, so the error's own name counts too.
+  it('is recognised by the error of the encoder, also when the file can be read again', async () => {
+    const s = sessionOf([100]);
+    const encode = () => Promise.reject("NotFoundError: Failed to execute 'readAsArrayBuffer' on 'FileReaderSync'");
+    await expect(transcribeSession(s, SETTINGS, { ...fakes().deps, encode }, { policy: 'cautious', model: 'm' })).rejects.toThrow(/microphone or its folder/);
+  });
+
+  it('is not blamed for a failure of the encoder itself', async () => {
+    expect(await run(sessionOf([100]).files[0]!.blob)).toBe('RuntimeError: abort');
   });
 });
 

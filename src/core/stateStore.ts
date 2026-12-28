@@ -3,8 +3,10 @@
 //
 // Two stores:
 // - micFolderStore: the mic folder is writable, the state file is read and written there.
-// - fallbackStore: the mic folder is read-only (Android may refuse write access). The mic's file is still read;
-//   this browser's own records go to IndexedDB and are shown together with it.
+// - fallbackStore: the mic folder is read-only. The mic's file is still read; this browser's own records go to
+//   IndexedDB and are shown together with it.
+//
+// The app opens the mic read-only everywhere, so it always uses fallbackStore; nothing uses micFolderStore yet.
 
 import { isNotFound, type DirHandle } from './fs';
 import { idbRequest } from './idb';

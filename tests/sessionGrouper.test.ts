@@ -5,6 +5,7 @@ import {
   isRecordingFile,
   mergeSessions,
   nameTimestampMs,
+  overlappingFiles,
   splitSession,
   type RecordingFile,
 } from '../src/core/sessionGrouper';
@@ -112,5 +113,23 @@ describe('manual session edits', () => {
     const s = excludeFile(morning!, rec('090000').name);
     expect(s.files.map((f) => f.name)).toEqual([rec('093000').name]);
     expect(s.startedAtMs).toBe(local(2026, 12, 11, 9, 30));
+  });
+});
+
+describe('overlappingFiles', () => {
+  const names = (files: RecordingFile[]) => overlappingFiles(groupSessions(files, 10)[0]!);
+
+  it('names the files that hold the same time, such as a mono and a stereo file of one recording', () => {
+    const stereo = (hhmmss: string) => ({ ...rec(hhmmss), name: `audio_261211_${hhmmss}_32bit_orig_stereo.wav` });
+    expect(names([rec('090000'), stereo('090000'), rec('093001', 60)]).sort()).toEqual([rec('090000').name, stereo('090000').name].sort());
+  });
+
+  it('finds a file inside a longer one, although a shorter file lies between them', () => {
+    expect(names([rec('090000'), rec('090100', 60), rec('090205', 60)])).toEqual([rec('090000').name, rec('090100').name, rec('090205').name]);
+  });
+
+  it('accepts files that follow each other, also when their times touch by a few seconds', () => {
+    expect(names([rec('090000'), rec('093000'), rec('095957')])).toEqual([]);
+    expect(names([rec('090000'), rec('092950')])).toHaveLength(2);
   });
 });

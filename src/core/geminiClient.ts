@@ -28,7 +28,7 @@ const MAX_SERVER_DELAY_MS = 10 * 60_000;
 export class GeminiError extends Error {
   constructor(
     message: string,
-    /** The HTTP status, when the API answered at all. */
+    /** The HTTP status; undefined when no complete answer came. */
     readonly status?: number,
     /** `error.code` of the response body when it is a word, such as `safety`; numeric codes repeat the status. */
     readonly code?: string,
@@ -63,13 +63,20 @@ export interface TranscriptionOptions {
   customVocabulary?: string[];
 }
 
-/** An attempt about to be repeated. `status` is the HTTP status it failed with, undefined when no answer came. */
+/** A request about to be repeated. `status` is the HTTP status it failed with, undefined when no complete answer came. */
 export interface Retry {
   /** The number of the coming attempt; the first attempt is 1. */
   attempt: number;
   of: number;
   waitMs: number;
   status?: number;
+}
+
+export interface RetryEvents {
+  /** Called before the wait for a further attempt. */
+  onRetry?: (r: Retry) => void;
+  /** Called after that wait, when the attempt is sent. */
+  onRetryStart?: (r: Retry) => void;
 }
 
 export function buildTranscriptionRequest(mp3: Uint8Array, opts: TranscriptionOptions) {
@@ -156,7 +163,7 @@ function perDayQuota(error: ErrorBody | undefined): boolean {
 
 export async function transcribeChunk(
   mp3: Uint8Array,
-  opts: TranscriptionOptions & { apiKey: string; signal?: AbortSignal; sleep?: (ms: number) => Promise<void>; maxAttempts?: number; onRetry?: (r: Retry) => void },
+  opts: TranscriptionOptions & { apiKey: string; signal?: AbortSignal; sleep?: (ms: number) => Promise<void>; maxAttempts?: number } & RetryEvents,
   fetchFn: FetchFn,
 ): Promise<Word[]> {
   const { signal, maxAttempts = MAX_ATTEMPTS } = opts;
@@ -165,15 +172,18 @@ export async function transcribeChunk(
   let lastError: GeminiError | undefined;
   /** The wait the last error response asked for. */
   let asked: number | undefined;
+  let retry: Retry | undefined;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt > 0) {
       const backoff = Math.min(BACKOFF_BASE_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS) + Math.random() * 1000;
       const waitMs = Math.max(backoff, asked ?? 0);
-      opts.onRetry?.({ attempt: attempt + 1, of: maxAttempts, waitMs, status: lastError?.status });
+      retry = { attempt: attempt + 1, of: maxAttempts, waitMs, status: lastError?.status };
+      opts.onRetry?.(retry);
       await sleep(waitMs);
       asked = undefined;
     }
     signal?.throwIfAborted();
+    if (retry) opts.onRetryStart?.(retry);
     let res: Response;
     try {
       res = await fetchFn(ENDPOINT, {
@@ -193,8 +203,8 @@ export async function transcribeChunk(
         body = await res.json();
       } catch (e) {
         if (signal?.aborted) throw signal.reason;
-        // A body cut off mid-transfer: a network failure, retried like one.
-        lastError = new GeminiError(`unreadable response body: ${String(e)}`, res.status, undefined, true);
+        // A body cut off mid-transfer: a network failure, retried and reported like one, so without the status 200.
+        lastError = new GeminiError(`unreadable response body: ${String(e)}`, undefined, undefined, true);
         continue;
       }
       return parseTranscription(body);
