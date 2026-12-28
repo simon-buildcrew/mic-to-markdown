@@ -4,7 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#17191b" media="(prefers-color-scheme: dark)">
 <title>Mic-to-Markdown</title>
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <style>
   :root {
     --page: #f6f6f4; --card: #ffffff; --ink: #1d1f21; --muted: #5d6368; --line: #d5d7d9;
@@ -20,6 +24,7 @@
 </style>
 </head>
 <body>
+<update-notice></update-notice>
 <mic-app></mic-app>
 <script type="module" src="/src/main.ts"></script>
 </body>

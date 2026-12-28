@@ -21,6 +21,8 @@ Open https://simon-buildcrew.github.io/mic-to-markdown/ in Chrome or Edge on a c
 
 If a run fails or you cancel it, the finished parts are kept while the tab stays open, and "Transcribe" continues from there. This also works after the microphone was reconnected, or the next day when the daily quota was used up. If only saving the file failed, press "Save again" or download the transcript; nothing is sent to Google again.
 
+After the first visit the app also opens without a network, and Chrome and Edge can install it like a program. Transcribing needs the internet. When a new version is ready, the app offers a "Reload" button; it never reloads by itself, and the button waits for a running transcription.
+
 The audio is sent to Google. Transcribe only conversations whose participants agreed to that.
 
 ## Development
@@ -31,7 +33,7 @@ npx pnpm@12.26.0 test
 npx pnpm@12.26.0 dev
 ```
 
-The tests of the encoder and of the whole screen run in a headless Chromium, outside CI:
+The tests of the encoder, of the whole screen and of the built app with its service worker run in a headless Chromium, outside CI:
 
 ```sh
 npx pnpm@12.26.0 exec playwright install chromium-headless-shell

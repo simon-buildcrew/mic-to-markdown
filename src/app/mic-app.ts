@@ -6,6 +6,7 @@ import type { Progress } from '../core/pipeline';
 import { overlappingFiles } from '../core/sessionGrouper';
 import { browserDeps, isSupported, loadKey, pickFolder, reconnectFolder, rememberedFolder, saveKey, ScreenLock, type FolderKind } from './browser';
 import { AppModel, recordingsKey, type Job, type MicDir, type SessionStatus, type SessionView, type Unsaved } from './model';
+import { updates } from './updates';
 
 const FOLDERS = {
   mic: { noun: 'recordings folder', title: 'Recordings', hint: 'The microphone, or a folder with its WAV files. Opened read-only.' },
@@ -51,6 +52,7 @@ export class MicApp extends LitElement {
   override connectedCallback() {
     super.connectedCallback();
     this.model.addEventListener('change', this.onChange);
+    updates.watch(this.model);
     window.addEventListener('beforeunload', this.onLeave);
     if (isSupported()) void this.restore();
   }

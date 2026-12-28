@@ -96,6 +96,17 @@ reason: no connection, Gemini busy, or a limit reached, with the attempt and the
 runs. A session whose files overlap in time by more than 5 s gets a warning that they are transcribed twice; no file
 is left out.
 
+### The installable shell
+
+`vite-plugin-pwa` generates the service worker and the manifest (`vite.config.ts`). The worker stores the whole app
+on the first visit, the 32 MB ffmpeg core included.
+
+- `src/app/updates.ts`: registers the worker, looks for a new version when the tab is shown again, and starts it on
+  a click. It refuses while a job is queued or running. Only the clicked tab reloads: the plugin's own client
+  reloads every open tab, so one that is transcribing too.
+- `src/app/update-notice.ts`: the line above the app with the "Reload" button. It warns when a finished transcript
+  could not be saved, because a reload discards it.
+
 ## Tests, written first
 
 - Core: progress events for a session with a refused chunk; `onRetry` reports the wait then slept.
@@ -107,14 +118,15 @@ is left out.
 - Browser (Chromium): the whole path in the real screen with real folder handles from the origin-private file
   system, real ffmpeg and a fake Gemini; handles stored and restored through IndexedDB; the mic folder is
   unchanged afterwards. Also "Save again", the question before closing, the wake lock, and a recording that is gone.
+- `updates`: when a version is offered, activated and loaded, and that none is during a job.
+- Built app (Chromium, `tests/built/`): opens, lists sessions and loads ffmpeg with its server stopped; a new version
+  accepted in one tab leaves a transcribing tab alone; the browser finds the app installable.
 - By hand: the built app served under `/mic-to-markdown/`, looked at in a screenshot.
 
 ## Later
 
 - Milestone 1's survey of the real mic, then the state file on the mic and the cleanup with its warning.
 - Merging sessions, leaving files out, the storage bar, the reserve and pattern settings.
-- The PWA shell: `vite-plugin-pwa` with `registerType: 'prompt'`, so no update reloads a running job; `wasm` added
-  to `globPatterns`; `maximumFileSizeToCacheInBytes` above the 32 MB ffmpeg core.
 - Android.
 - Whether a published app counts as "making API Clients available to users", for which Gemini's terms ask for the
   paid tier in the EEA.
