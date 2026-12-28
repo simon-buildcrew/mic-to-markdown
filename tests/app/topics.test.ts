@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { assign, changed, discard, hasDate, NO_CHANGES, remove, rename, suggestGroups, undone, written, type Draft, type DraftRecording, type ListedRecording } from '../../src/app/topics';
+import { assign, changed, discard, NO_CHANGES, remove, rename, suggestGroups, undone, written, type Draft, type DraftRecording, type ListedRecording } from '../../src/app/topics';
+import { hasDate } from '../../src/core/sessionGrouper';
 
 const MIN = 60_000;
 const NINE = new Date(2026, 11, 21, 9, 0).getTime();
@@ -71,15 +72,13 @@ describe('the changes to drafts', () => {
     for (const same of [assign(d, [], { id: 'two' }), assign(d, [r('a')], { id: 'one' }), remove(d, ['x']), rename(d, 'one', ''), rename(d, 'x', 'y'), discard(d, 'x')]) expect(same).toBe(d);
   });
 
-  it('drops a written draft from the list and from everything undo can bring back', () => {
+  it('drops a written draft, and undo ends there, so that it cannot bring back a finished topic', () => {
     let h = changed(NO_CHANGES, assign([], [r('a')], { id: 'one' }));
     h = changed(h, assign(h.drafts, [r('b')], { id: 'two' }));
     h = changed(h, rename(h.drafts, 'two', 'Later'));
     h = written(h, 'one', ['a'], 'f_transkript.md');
-    expect(shape(h.drafts)).toEqual({ two: ['b'] });
-    h = undone(h);
-    expect(h.drafts).toEqual([{ id: 'two', name: '', recordings: [r('b')] }]);
-    expect(shape(undone(h).drafts)).toEqual({});
+    expect(h).toEqual({ drafts: [{ id: 'two', name: 'Later', recordings: [r('b')] }], past: [] });
+    expect(undone(h)).toBe(h);
   });
 
   it('lets a recording that joined a draft after its transcript was finished go to the same file', () => {

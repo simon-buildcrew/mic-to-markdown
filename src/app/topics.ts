@@ -3,8 +3,6 @@
 
 import { hasDate, type Session } from '../core/sessionGrouper';
 
-export { hasDate };
-
 /** `notes`: transcribed, but the transcript says that stretches are missing. */
 export type RecordingStatus = 'pending' | 'transcribed' | 'notes';
 
@@ -99,20 +97,16 @@ export const changed = (h: History, drafts: Draft[]): History => (drafts === h.d
 export const undone = (h: History): History => (h.past.length ? { drafts: h.past[h.past.length - 1]!, past: h.past.slice(0, -1) } : h);
 
 /**
- * Takes the recordings `keys` of the draft `id` out, because the transcript `fileName` now holds them. Out of the
- * earlier states too, or undo would bring back a topic that is finished. A recording that joined the draft
- * meanwhile stays in it and goes to the same file.
+ * Takes the recordings `keys` of the draft `id` out, because the transcript `fileName` now holds them. A recording
+ * that joined the draft meanwhile stays in it and goes to the same file. Undo ends here, or it would bring back a
+ * topic that is finished.
  */
-export function written({ drafts, past }: History, id: string, keys: string[], fileName: string): History {
+export function written({ drafts }: History, id: string, keys: string[], fileName: string): History {
   const gone = new Set(keys);
-  const settle = (list: Draft[]) => {
-    const draft = list.find((d) => d.id === id);
-    if (!draft) return list;
-    const recordings = draft.recordings.filter((r) => !gone.has(r.key));
-    return recordings.length ? list.map((d) => (d === draft ? { ...d, recordings, extends: fileName } : d)) : list.filter((d) => d !== draft);
-  };
-  const states = [...past, drafts].map(settle);
-  // Two states that differed only in the finished draft are now one step of undo.
-  const steps = states.filter((s, i) => i === 0 || JSON.stringify(s) !== JSON.stringify(states[i - 1]));
-  return { drafts: steps[steps.length - 1]!, past: steps.slice(0, -1) };
+  const settled = drafts.flatMap((d) => {
+    if (d.id !== id) return [d];
+    const recordings = d.recordings.filter((r) => !gone.has(r.key));
+    return recordings.length ? [{ ...d, recordings, extends: fileName }] : [];
+  });
+  return { drafts: settled, past: [] };
 }
