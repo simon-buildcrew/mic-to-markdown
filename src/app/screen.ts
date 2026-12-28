@@ -39,6 +39,8 @@ export class Screen {
   topicOf = new Map<string, Topic>();
   groups: RecordingView[][] = [];
   days: Day<RecordingView>[] = [];
+  /** Set while a press waits for its job; every other action of the user ends the wait. */
+  private following?: object;
   private byKey = new Map<string, RecordingView>();
   private readonly letters = new Letters();
 
@@ -90,6 +92,7 @@ export class Screen {
   private candidate = (r: RecordingView): Candidate => ({ key: r.key, isShort: isShort(r), inTopic: this.topicOf.has(r.key), locked: this.model.isLocked(r.key) });
 
   private select(selection: Selection) {
+    this.following = undefined;
     this.selection = selection;
     this.open = undefined;
     this.changed(selection.keys.size ? `${plural(selection.keys.size, 'recording')} selected` : '');
@@ -98,7 +101,10 @@ export class Screen {
   /** A click on a recording. One that is being transcribed cannot be selected; its topic opens instead. */
   press(key: string, shift = false) {
     this.lastKey = key;
-    if (this.model.isLocked(key)) return this.openIt(this.topicOf.get(key));
+    if (this.model.isLocked(key)) {
+      const topic = this.topicOfJob(this.model.jobOf(key)!.id);
+      return topic && this.openIt(topic);
+    }
     if (shift && this.selection.anchor !== undefined) {
       const order = [...this.days].reverse().flatMap((d) => d.recordings);
       return this.select(range(this.selection, order.map(this.candidate), key));
@@ -147,6 +153,7 @@ export class Screen {
 
   /** Closes the bar. */
   clear() {
+    this.following = undefined;
     this.selection = NOTHING;
     this.open = undefined;
     this.player.stop();
@@ -156,6 +163,7 @@ export class Screen {
   // Topics
 
   openIt(topic: Topic | undefined, focus: Focus = 'bar', said = '') {
+    this.following = undefined;
     this.selection = NOTHING;
     this.open = topic?.n;
     this.focus = focus;
@@ -180,7 +188,16 @@ export class Screen {
     const found = keys.length === 1 ? this.model.jobOf(keys[0]!) : undefined;
     const id = found?.id ?? keys.join();
     const job = this.model.jobs.get(id);
-    return job && !this.topics.some((t) => t.draft?.id === id || t.transcript?.id === id) ? [id, job] : undefined;
+    return job && !this.topicOfJob(id) ? [id, job] : undefined;
+  }
+
+  /**
+   * Jobs that no topic and not the bar shows, because the transcript they were to replace has left the folder. They cost
+   * money, so they stay in sight. Not one that lacks a folder or the key: its id is its recordings, and nothing ran.
+   */
+  get homelessJobs(): [string, Job][] {
+    const inBar = this.selectionJob?.[0];
+    return [...this.model.jobs].filter(([id, job]) => id !== inBar && !this.topicOfJob(id) && (isActive(job) || (job.state === 'failed' && id !== job.recordings.join())));
   }
 
   /** Makes a topic of these recordings, without transcribing it. */
@@ -195,28 +212,49 @@ export class Screen {
     return this.selected.every((r) => this.model.canTranscribe(r.key));
   }
 
-  /**
-   * Transcribes the selection as one topic, and opens it. The selection stays when a folder or the key is missing, and
-   * for a recording whose transcript is not in the folder: it has no topic, so the bar shows its question.
-   */
-  transcribeSelection() {
-    const keys = this.selected.map((r) => r.key);
-    void this.model.transcribeRecordings(keys, this.name.trim());
-    this.openTopicOf(keys[0]!);
+  /** The topic whose draft or file a job is about. */
+  private topicOfJob(id: string): Topic | undefined {
+    return this.topics.find((t) => t.draft?.id === id || t.transcript?.id === id);
   }
 
-  private openTopicOf(key: string) {
-    this.refresh();
-    const topic = this.topicOf.get(key);
-    if (topic && !this.selectionJob) this.openIt(topic);
-    else this.changed();
+  /** Transcribes the selection as one topic. */
+  transcribeSelection() {
+    const keys = this.selected.map((r) => r.key);
+    void this.follow(keys[0]!, this.model.transcribeRecordings(keys, this.name.trim()));
   }
 
   /** Answers the question of a job with yes. */
   confirm(id: string) {
-    const key = this.model.jobs.get(id)!.recordings[0]!;
-    void this.model.confirm(id);
-    this.openTopicOf(key);
+    void this.follow(this.model.jobs.get(id)!.recordings[0]!, this.model.confirm(id));
+  }
+
+  /**
+   * Opens the topic of the job that `started` makes for a recording. Which topic that is only the job says: a recording
+   * can be in a file and in a draft. Without a topic the selection stays, and the bar shows the job: when a folder or the
+   * key is missing, or the transcript that covered the recording is not in the folder.
+   */
+  private async follow(key: string, started: Promise<void>) {
+    const before = (this.following = {});
+    await started;
+    // The user went on to something else.
+    if (this.following !== before) return;
+    this.refresh();
+    const id = this.model.jobOf(key)?.id;
+    const topic = id === undefined ? undefined : this.topicOfJob(id);
+    if (topic) this.openIt(topic);
+    else this.changed();
+  }
+
+  private newIn(t: Topic): string[] {
+    return this.selected.map((r) => r.key).filter((k) => !t.recordings.some((r) => r.key === k));
+  }
+
+  /**
+   * Finished topics that cannot take the selection because their file lists a file of the same name, as after the
+   * microphone used a name again.
+   */
+  get refusing(): Topic[] {
+    return this.topics.filter((t) => t.transcript?.extendable && this.newIn(t).length > 0 && !this.model.canAdd(this.newIn(t), t.transcript.id));
   }
 
   /** The topics that the selection can be added to, the nearest in time first. */
@@ -224,14 +262,14 @@ export class Screen {
     const selected = this.selected;
     const distance = (t: Topic) => Math.min(...t.recordings.flatMap((a) => selected.map((r) => Math.max(0, r.session.startedAtMs - a.startedAtMs - a.durationSec * 1000, a.startedAtMs - r.session.endedAtMs))));
     return this.topics
-      .filter((t) => (t.transcript ? t.transcript.extendable : t.draft!.draft.extends === undefined) && !this.isLocked(t) && selected.some((r) => !t.recordings.some((x) => x.key === r.key)))
+      .filter((t) => this.newIn(t).length > 0 && !this.isLocked(t) && (t.transcript ? this.model.canAdd(this.newIn(t), t.transcript.id) : t.draft!.draft.extends === undefined))
       .map((t) => ({ t, at: distance(t) }))
       .sort((a, b) => a.at - b.at)
       .map(({ t }) => t);
   }
 
   addTo(topic: Topic) {
-    const keys = this.selected.map((r) => r.key).filter((k) => !topic.recordings.some((r) => r.key === k));
+    const keys = this.newIn(topic);
     const id = this.model.assign(keys, topic.transcript ? { transcript: topic.transcript.id } : { draft: topic.draft!.id });
     if (id !== undefined) this.openIt(topic, 'bar', `${plural(keys.length, 'recording')} added to topic ${topic.letter}`);
   }

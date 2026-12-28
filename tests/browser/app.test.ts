@@ -448,3 +448,34 @@ it('closes the bar with Escape on a narrow screen without changing a row or jump
   await expect.poll(focused).toMatch(/^Tue 22 Dec/);
   await expect.element(row).toBeInViewport();
 });
+
+it('keeps a topic name that is being typed while the screen changes', async () => {
+  await write(mic, REC, tone(3));
+  open();
+  await chooseFolders();
+  await recording().click();
+  await button('Keep as a topic').click();
+  await button('Play 09:00').click();
+  const name = page.getByLabelText('Name of topic A');
+  await name.click();
+  await userEvent.keyboard('Kitchen');
+  await expect.element(page.getByText(/^Playing/)).toBeInTheDocument();
+  await expect.element(page.getByText(/^Playing/)).not.toBeInTheDocument();
+  await expect.element(name).toHaveValue('Kitchen');
+  await button('Close').click();
+  await expect.element(button(/^A Kitchen/)).toBeVisible();
+  await button('Undo').click();
+  await expect.element(button(/^A 27 Dec/)).toBeVisible();
+});
+
+it('goes on to the bar with Enter when there is no name to type', async () => {
+  await write(target, TRANSCRIPT, EARLIER);
+  open();
+  await chooseFolders();
+  await recording().click();
+  await expect.element(inBar('Transcribe again')).toBeVisible();
+  await userEvent.keyboard('{Escape}');
+  await expect.poll(focused).toMatch(/^Sun 27 Dec, 09:00/);
+  await userEvent.keyboard('{Enter}');
+  await expect.poll(focused).toBe('Selection');
+});

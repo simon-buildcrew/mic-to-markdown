@@ -415,6 +415,12 @@ export class AppModel extends EventTarget {
     this.setHistory(changed(this.history, drafts));
   }
 
+  /** Whether a finished topic can take these recordings: its file must be a topic file and list none of their files. */
+  canAdd(keys: string[], transcript: string): boolean {
+    const topic = this.transcripts.find((t) => t.id === transcript);
+    return !!topic?.extendable && !keys.some((k) => this.view(k)?.session.files.some((f) => topic.sources.has(f.name)));
+  }
+
   /**
    * Puts recordings into a draft: the one with the id `to.draft`, the one that adds to the finished topic
    * `to.transcript`, or a new one. Returns its id, or undefined when it cannot be: a recording or the topic is locked
@@ -429,7 +435,7 @@ export class AppModel extends EventTarget {
     let { name } = to;
     if (to.transcript !== undefined) {
       const topic = this.transcripts.find((t) => t.id === to.transcript);
-      if (!topic?.extendable || views.some((v) => v.session.files.some((f) => topic.sources.has(f.name)))) return undefined;
+      if (!topic || !this.canAdd(keys, topic.id)) return undefined;
       target = drafts.find((d) => d.extends === topic.id);
       name ??= nameFromTitle(topic.title);
     }

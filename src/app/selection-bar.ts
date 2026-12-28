@@ -1,6 +1,7 @@
 // The bar at the bottom of the screen: what can be done with the selected recordings, or the topic that is open.
 
 import { css, html, nothing, type TemplateResult } from 'lit';
+import { keyed } from 'lit/directives/keyed.js';
 import { live } from 'lit/directives/live.js';
 import { lengthText } from '../core/markdown';
 import { overlappingFiles } from '../core/sessionGrouper';
@@ -25,7 +26,11 @@ const targetName = (t: Topic) => `${t.letter} ${t.label}${t.transcript ? ', at t
 
 function addTo(s: Screen): TemplateResult | typeof nothing {
   const targets = s.targets;
-  if (targets.length === 0) return nothing;
+  const refusing = s.refusing.map((t) => t.letter);
+  const why = refusing.length
+    ? html`<p class="hint">Topic ${refusing.join(', ')} cannot take ${s.selection.keys.size === 1 ? 'this recording' : 'these recordings'}, because the file already lists another recording with the same file name.</p>`
+    : nothing;
+  if (targets.length === 0) return why;
   const near = targets.slice(0, TARGETS_SHOWN);
   const rest = targets.slice(TARGETS_SHOWN);
   const addToChosen = (e: Event) => {
@@ -42,7 +47,8 @@ function addTo(s: Screen): TemplateResult | typeof nothing {
           </select>
           <button @click=${addToChosen}>Add</button>`
       : nothing}
-  </div>`;
+  </div>
+  ${why}`;
 }
 
 function selection(s: Screen): TemplateResult {
@@ -96,7 +102,7 @@ function selection(s: Screen): TemplateResult {
 
 export function selectionBar(s: Screen): TemplateResult {
   const topic = s.openTopic;
-  const content = s.selection.keys.size ? selection(s) : topic ? topicCard(s, topic, true) : nothing;
+  const content = s.selection.keys.size ? selection(s) : topic ? keyed(topic.n, topicCard(s, topic, true)) : nothing;
   const sound = playing(s);
   const label = s.selection.keys.size ? 'Selection' : topic ? `Topic ${topic.letter}` : 'Playback';
   const isEmpty = content === nothing && sound === nothing;

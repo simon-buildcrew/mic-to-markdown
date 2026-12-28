@@ -1,7 +1,7 @@
 // The topics: each with its recordings, name, status, file and actions. The bar at the bottom shows one of them.
 
 import { css, html, nothing, type TemplateResult } from 'lit';
-import { live } from 'lit/directives/live.js';
+import { repeat } from 'lit/directives/repeat.js';
 import { lengthText } from '../core/markdown';
 import { hasDate, overlappingFiles } from '../core/sessionGrouper';
 import type { Job, Unsaved } from './model';
@@ -139,6 +139,8 @@ function name(s: Screen, t: Topic, locked: boolean): TemplateResult {
   // The name of a finished topic is in its file, where the user can change it.
   if (t.transcript || !t.draft) return html`<h3>${t.label}</h3>`;
   const { id } = t.draft;
+  // Saved when the field loses the focus, so that a name is one step of undo. The property is set only when the saved
+  // name changes; setting it at every drawing would erase what is being typed.
   return html`<input
     class="name"
     maxlength="80"
@@ -147,8 +149,12 @@ function name(s: Screen, t: Topic, locked: boolean): TemplateResult {
     aria-label=${`Name of topic ${t.letter}`}
     placeholder=${`${t.label} (name is optional)`}
     ?disabled=${locked}
-    .value=${live(t.draft.draft.name)}
-    @change=${(e: Event) => s.model.rename(id, (e.target as HTMLInputElement).value.trim())}
+    .value=${t.draft.draft.name}
+    @change=${(e: Event) => {
+      const input = e.target as HTMLInputElement;
+      input.value = input.value.trim();
+      s.model.rename(id, input.value);
+    }}
   />`;
 }
 
@@ -210,7 +216,7 @@ export function topicList(s: Screen): TemplateResult | typeof nothing {
     <section aria-labelledby="topics">
       <h2 id="topics">Topics</h2>
       <ul class="topics">
-        ${s.topics.map((t) =>
+        ${repeat(s.topics, (t) => t.n, (t) =>
           t.n === s.open
             ? html`<li class="card is-open topic-${t.n % 6}"><div class="head">${badge(t)}<div class="what"><h3>${t.label}</h3></div><span class="hint">Open below</span></div></li>`
             : html`<li class="card topic-${t.n % 6}">${topicCard(s, t)}</li>`,

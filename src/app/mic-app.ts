@@ -11,7 +11,7 @@ import { Screen } from './screen';
 import { barStyles, selectionBar } from './selection-bar';
 import { shared } from './styles';
 import { plural, spanText } from './texts';
-import { topicList, topicStyles, unsavedView, whenText } from './topic-list';
+import { jobView, topicList, topicStyles, unsavedView, whenText } from './topic-list';
 import { updates } from './updates';
 
 const FOLDERS = {
@@ -169,9 +169,10 @@ export class MicApp extends LitElement {
     if (!this.isBarOpen) {
       // The focus was on a button of the bar that is gone.
       if (this.barHadFocus && !bar.contains(root.activeElement)) this.focusRecordings();
-    } else if (focus === 'name' && matchMedia('(pointer: fine)').matches) {
-      // With a finger the keyboard would cover the recordings.
-      bar.querySelector<HTMLInputElement>('.name')?.focus();
+    } else if (focus === 'name') {
+      // With a finger the keyboard would cover the recordings. A transcribed recording has no name to type.
+      const field = matchMedia('(pointer: fine)').matches ? bar.querySelector<HTMLInputElement>('.name') : null;
+      (field ?? bar).focus();
     } else if (focus || (this.barHadFocus && !bar.contains(root.activeElement))) bar.focus();
   }
 
@@ -266,6 +267,10 @@ export class MicApp extends LitElement {
         </div>
         ${m.scanError ? html`<p class="error" role="alert">The recordings folder could not be read: ${m.scanError}</p>` : nothing}
         ${[...(m.draftsError ? [m.draftsError] : []), ...m.statusErrors].map((e) => html`<p class="error" role="alert">${e}</p>`)}
+        ${s.homelessJobs.map(([id, job]) => {
+          const spans = job.recordings.flatMap((k) => s.recording(k)?.session ?? []).map((x) => ({ startedAtMs: x.startedAtMs, durationSec: (x.endedAtMs - x.startedAtMs) / 1000 }));
+          return html`<div class="card homeless"><h3>${spans.length ? whenText(spans) : id}</h3>${jobView(s, id, job)}</div>`;
+        })}
         ${homeless.map(([key, u]) => {
           const spans = u.transcript.recordings.map((r) => ({ startedAtMs: r.startedAtMs, durationSec: (r.endedAtMs - r.startedAtMs) / 1000 }));
           return html`<div class="card homeless">
