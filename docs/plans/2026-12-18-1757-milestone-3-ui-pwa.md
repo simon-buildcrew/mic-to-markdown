@@ -1,157 +1,98 @@
 ---
 kind: plan
 date: 2026-12-18
+updated: 2026-12-28
 code_repo: simon-buildcrew/mic-to-markdown
 code_sha: see the commit that last changed this file
-status: draft, before review
+status: reviewed; first version being built
 ---
 
-# Milestone 3: the app's screens and the PWA shell
+# Milestone 3: the app's screens
 
 ## Goal
 
-Spec section 11 and Milestone 3 (the spec is in the private simon repo, `mic-to-markdown/spec.md`): a page in
-Chrome or Edge that connects the mic's folder and a Git workspace folder, lists the recording sessions, transcribes
-the selected ones with progress and cancelling, frees space on the mic, and keeps working offline once loaded. The
-core modules of Milestone 2 do the work; this milestone adds the screens, the wiring to the browser's APIs, and
-the hooks the screens need from the core.
+A first version Simon can test end to end with his own recordings in Chrome or Edge on the Mac: choose the mic's
+folder and a target folder, see the recording sessions, transcribe one, watch the progress, get the Markdown file.
 
-## What the plan rests on
+It opens the mic read-only, so it can neither delete a recording nor write a file there. The remaining screens of
+the spec (section 11, in the private simon repo) follow after this test; they are listed under "Later".
 
-- Milestone 2 is done: `wavHeader`, `sessionGrouper`, `stateStore`, `ffmpegWorker`, `geminiClient`, `cleanup`,
-  `markdown`, `pipeline`, 257 tests (`docs/plans/2026-12-18-0214-milestone-2-core-modules.md`).
-- Milestone 1, the hardware check, is not done. Until it is:
-  - the file pattern stays the spec's `*_orig*.wav`, the names' timestamps local time;
-  - the capacity for the storage bar is the spec default of 31,000,000,000 bytes;
-  - whether Android Chrome offers `showDirectoryPicker` with read-write access to the mic is unknown
-    (`m1-android-probe.html` asks it). This milestone targets desktop Chrome and Edge; Android gets what the
-    same code gives it, and its own pass after Milestone 1.
-- The workspace has no PWA prior art (searched every repo for `vite-plugin-pwa`, `serviceWorker.register`,
-  `registerSW`). `bc-web-app` uses React 18 with `@testing-library/react`.
-- `transcribeSession` writes the transcript, then the state, and nothing before both are done, so cancelling
-  between chunks leaves `transcribe-state.json` untouched.
+## Decisions
 
-## Decisions open for Simon
-
-Each has a recommendation; the plan below is written as if it were taken.
-
-- **UI library.** Recommended: React 19 with `@vitejs/plugin-react`, the team's library in `bc-web-app`, tested
-  with `vitest-browser-react` in the existing Playwright browser mode. Alternatives: Preact (the same API in a
-  smaller bundle, a second library in the team), or no library (plain DOM code; the session list with expand,
-  merge and checkboxes becomes hand-written bookkeeping).
-- **UI language.** Recommended: English, like the spec, the transcript's notes and the file names' other words.
-  Alternative: German.
-- **Post-processing and glossary.** The spec's settings drawer has a post-processing toggle, a model selector and a
-  glossary editor. `postProcess` is not built, and whether it is wanted is open since Milestone 2. Recommended:
-  leave the three out of the drawer until that is decided. Alternative: show them disabled, marked "not built".
+- A slim version of the main path first, then the rest (Simon, 2026-12-28).
+- Lit for the screens: the spec's section 4 asks for Lit or plain TypeScript with few dependencies.
+- English texts, like the spec and the notes in the transcripts.
+- No control for post-processing or the glossary, which are not built.
+- 60 s overlap and the generous link policy (Simon, 2026-12-18).
+- Chosen here, for this version:
+  - **The mic is opened with `mode: 'read'`.** Whether the firmware tolerates a foreign `transcribe-state.json`
+    is unchecked (Milestone 1). The state goes to IndexedDB through `fallbackStore`, and the transcripts in the
+    target folder bring back a status the browser has lost (`reconcileFromTranscripts`).
+  - **The target folder is required.** A transcript that is only downloaded would mark its recordings
+    transcribed, and a later cleanup could delete them although the transcript is gone.
+  - **Every `*.wav` counts as a recording**, except `_processed` copies and hidden files. Whether the mic writes
+    `_orig` without dual recording is unchecked, and a too narrow pattern would show an empty list.
+  - **Subfolders are searched**, three levels deep, because the mic's folder layout is unchecked.
 
 ## Design
 
-### Layers
+### Core
 
-1. **Browser adapters** (`src/app/browser.ts`): the only code that touches `showDirectoryPicker`, permissions,
-   IndexedDB handle storage, `localStorage`, downloads and `fetch`. Each is an injectable function, so tests
-   replace it.
-2. **App model** (`src/app/model.ts`): framework-free state and actions: connect folders, scan the mic, group
-   sessions, select, merge, exclude, transcribe a queue, cancel, plan and run a cleanup. Tested in Node with the
-   existing `FakeDir` and the conversation fixture, like the pipeline.
-3. **Views** (`src/app/*.tsx`): render the model and call its actions. Tested in Chromium for what a user sees
-   and clicks; logic stays in the model.
+- `transcribeSession` takes `onProgress(event)`:
+  - `{ step: 'encoding' | 'transcribing', chunk, of, extra }` for every request, where `extra` counts a chunk's
+    further requests (halves of a refused piece, stretches sent again), 0 for its first;
+  - `{ step: 'writing' }` once, before the transcript is written.
+- `transcribeChunk` takes `onRetry({ attempt, of, waitMs, status })`, called before each wait;
+  `geminiTranscriber` passes it through.
+- `recordingStatus` (in `cleanup.ts`) is exported, so the list and the cleanup judge a file by one rule: a record
+  whose size or modified time differs from the file does not count.
 
-### Connection bar
+### `src/app/scan.ts`
 
-- **Mic folder**: "Connect mic" opens `showDirectoryPicker({ mode: 'readwrite', id: 'mic' })`.
-  - The handle is kept in IndexedDB (spec section 7), so the next visit shows the folder at once; the browser
-    asks for permission again on the first click ("Reconnect").
-  - Badge "Read/Write" or "Read-only", from `queryPermission({ mode: 'readwrite' })`. Read-only uses
-    `fallbackStore` (IndexedDB) and disables the cleanup.
-  - Storage bar: used bytes (all WAV files) of the capacity in `state.device.totalCapacityBytes`, else 31 GB, and
-    hours of recording left at `estimatedBytesPerHour`.
-- **Workspace folder**: "Choose workspace" opens a second picker (`id: 'workspace'`), kept the same way. Without
-  one, a transcript downloads as a file ("Browser download"), and the session is marked transcribed with that
-  file name.
-- **Settings** button.
+`scanMic(dir)` returns the recordings, each with its `File` and parsed header, and the files it could not read,
+with the reason. It reads the first 64 KB of each file, and more when the header is longer.
 
-### Session list
+### `src/app/model.ts`
 
-- On connect, and on "Rescan": list the mic folder, keep names matching the file pattern, read each WAV header
-  (first 64 KB), reconcile the state with the workspace's transcripts (`reconcileFromTranscripts`), and group
-  with `groupSessions`.
-- Rows newest first: checkbox, start date and time, total duration, file count, status badge, expand toggle.
-  - Status: Pending, Transcribed, Transcribed with notes (a file's `errorMessage` on a transcribed file), Error,
-    from the files' records.
-  - Expanded: each file with its time, duration, status, and a checkbox to leave it out (`excludeFile`).
-- Actions: "Transcribe selected", "Merge selected into one session" (`mergeSessions`, two or more adjacent
-  selected), "Clean up storage" (disabled read-only).
-- Merges and left-out files live in the page until the next scan; transcribing a merged session records it in
-  `state.sessions` as usual.
+`AppModel`: state and actions without any DOM, tested in Node.
 
-### Progress and cancelling
+- `scan()`: recordings to sessions newest first, each `pending`, `transcribed` or `notes` (transcribed, with
+  stretches missing).
+- `transcribe(sessionId, { overwrite })`: queues the session; the queue runs one session at a time.
+  - Before the first request: no key, no target folder, or offline ends the job with that message; an existing
+    transcript ends it as `exists`, and the screen offers to replace it.
+  - A failed job keeps its error on the screen and writes no state. When only writing the transcript failed, the
+    job keeps the text, and the screen offers it as a download.
+- `cancel(sessionId)`: aborts the job. While the transcript is being written there is no cancelling.
 
-- `transcribeSession` gets an optional `onProgress(event)` in its options, and `transcribeChunk` an optional
-  `onRetry({ attempt, of, waitMs, status })`. Events:
-  - `{ chunk, of, step: 'encoding' | 'transcribing' | 'writing' }` per planned chunk;
-  - `{ chunk, request }` for each further request of `recoverChunk` (refused halves, stretches sent again);
-  - retries: "Gemini busy (HTTP 503), attempt 4 of 20, next in 40 s".
-- The queue runs the selected sessions one after another, oldest first. "Cancel" aborts the running session's
-  `AbortController` and drops the rest of the queue; a cancelled session writes nothing.
-- A finished session shows its transcript's name and its notes; a failed one its error and a "Try again".
+### `src/app/browser.ts`
 
-### Settings drawer
+The pickers, the two folder handles in an IndexedDB database of their own, permission (a handle restored after a
+reload needs a click on "Reconnect"), the key in `localStorage`, the screen wake lock during a job.
 
-- Gemini API key: a password field with a show toggle, kept in `localStorage` only, never in the state file.
-- Reserve for the cleanup: `minFreeHours` (default 24), in the state file's settings.
-- File pattern: default `*_orig*.wav`, in `state.device.filePattern`.
-- Chunk overlap: 60 s (Simon, 2026-12-18), in the state file's settings; not editable in the drawer.
+### `src/app/mic-app.ts`
 
-### Cleanup
-
-- "Clean up storage" runs `planCleanup` and shows what it would delete: oldest first, size, status.
-- `needsConfirmation` opens the spec's warning modal listing the untranscribed recordings with date and length;
-  deleting needs a second, explicit click. `delete` asks once. Then `executeCleanup`, then a rescan.
-
-### PWA shell
-
-- `vite-plugin-pwa` (2.0.0, Vite 8 in its peer range) generates the service worker with Workbox and precaches
-  the built app: HTML, JS, CSS and the ffmpeg core (`@ffmpeg/core` wasm, 32 MB; Workbox skips files over 2 MB
-  unless `maximumFileSizeToCacheInBytes` is raised). A manifest with name,
-  icons and `display: standalone`.
-- The Gemini API is never cached: transcription needs the network.
-- An update is taken on the next start, not mid-session, so a running transcription is never reloaded.
-
-### Test seams in the core
-
-- `transcribeSession` options: `onProgress`.
-- `transcribeChunk` options: `onRetry`; `geminiTranscriber` passes it through.
-- Nothing else in the core changes.
+One Lit element: the two folders, the key, the session list with files, progress and result. A retry shows its
+reason: no connection, Gemini busy, or a limit reached, with the attempt and the wait.
 
 ## Tests, written first
 
-- Model (Node, `tests/app/model.test.ts` plus a property test):
-  - a scan groups the fake mic's files into sessions newest first, with the statuses the state file and the
-    workspace's transcripts give;
-  - merge, leave out a file, and the selection survive re-rendering but not a rescan;
-  - the queue transcribes selected sessions oldest first; cancelling during the second writes the first's
-    transcript and state, and nothing of the second;
-  - read-only: transcribing writes state to the IndexedDB store, the cleanup is unavailable;
-  - without a workspace folder, the transcript goes to the download adapter;
-  - the API key never appears in anything written to the mic (property: any settings and key, any queue).
-- Core seams: `onProgress` fires encoding, transcribing and writing for every chunk in order; `onRetry` fires
-  once per retry with the wait the client then sleeps.
-- Views (Chromium, `tests/browser/app.test.tsx`): connect with a fake picker, see the sessions, expand one,
-  transcribe it with a fake Gemini, watch the steps, cancel, open the cleanup's warning and confirm.
-- One end-to-end check in the browser with a real `FileSystemDirectoryHandle` from the origin-private file
-  system (`navigator.storage.getDirectory()`) holding synthetic WAVs, the real ffmpeg encoder, and a fake
-  Gemini: the transcript file appears in the workspace folder and the state file on the "mic".
-- PWA: the build's `dist/` holds `sw.js`, the manifest and a precache list that names the ffmpeg wasm.
+- Core: progress events for a session with a refused chunk; `onRetry` reports the wait then slept.
+- `scan`: subfolders, `_processed` and hidden files left out, a long header, a broken file reported while the
+  others are listed.
+- `model`: statuses, including a new recording under a reused name; the queue; cancel during a job writes
+  nothing; existing transcript, offline and missing key send no request; the text survives a failed write.
+- Browser (Chromium): the whole path in the real screen with real folder handles from the origin-private file
+  system, real ffmpeg and a fake Gemini; handles stored and restored through IndexedDB; the mic folder is
+  unchanged afterwards.
+- By hand: the built app served under `/mic-to-markdown/`, looked at in a screenshot.
 
-## Docs
+## Later
 
-- `README.md`: how to use the app.
-- The milestone-2 plan's "Not in this milestone" points here.
-
-## Not in this milestone
-
-- Android-specific handling (after Milestone 1).
-- Post-processing and the glossary.
-- The deploy workflow (Milestone 4) stays as it is; it serves whatever `pnpm build` makes.
+- Milestone 1's survey of the real mic, then the state file on the mic and the cleanup with its warning.
+- Merging sessions, leaving files out, the storage bar, the reserve and pattern settings.
+- The PWA shell: `vite-plugin-pwa` with `registerType: 'prompt'`, so no update reloads a running job; `wasm` added
+  to `globPatterns`; `maximumFileSizeToCacheInBytes` above the 32 MB ffmpeg core.
+- Android.
+- Whether a published app counts as "making API Clients available to users", for which Gemini's terms ask for the
+  paid tier in the EEA.
