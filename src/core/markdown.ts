@@ -392,7 +392,8 @@ export function replaceSection(text: string, recording: TopicRecording): string 
   const { start, end } = sectionOf(text, recording.files);
   const eol = lineEndOf(text);
   const old = text.slice(start, end);
-  const n = /^## .*?\bRecording (\d{1,6})\b/.exec(old)?.[1] ?? /\bR(\d{1,6})-S\d/.exec(old)?.[1];
+  // Labels elsewhere in the section can be in a remark about the speakers of another recording.
+  const n = [/^## .*?\bRecording (\d{1,6})\b/, /^\*\*\[[\d:]+\] R(\d{1,6})-/m, /^Speaker links:.*?\bR(\d{1,6})-S\d/m].map((mark) => mark.exec(old)?.[1]).find(Boolean);
   const section = sectionLines(n ? Number(n) : nextNumber(text), recording).join(eol) + eol;
   return text.slice(0, start) + section + (end < text.length ? eol : '') + text.slice(end);
 }

@@ -249,6 +249,16 @@ describe('replaceSection', () => {
     expect(replaceSection(renamed, second())).toBe(EXAMPLE);
   });
 
+  it('takes no number from a remark that names a speaker of another recording', () => {
+    const remark = (text: string) => text.replace(/^## Recording 2:.*$/m, '## Kitchen').replace(SECOND[0]!, `${SECOND[0]}\nR1-S1 from the morning is Anna`);
+    expect(replaceSection(remark(EXAMPLE), second())).toBe(EXAMPLE);
+    // The speaker links still have the number when all labels became names.
+    expect(replaceSection(remark(EXAMPLE).replace('R2-S1:', 'Anna:'), second())).toBe(EXAMPLE);
+    const without = remark(EXAMPLE).replace('R2-S1:', 'Anna:').replace(/^Speaker links.*\n/m, '');
+    // The table still has a row for 2, so 3 is the first number that nobody has.
+    expect(replaceSection(without, second())).toContain('## Recording 3: 2026-12-21, 09:52');
+  });
+
   it('ends the section at a heading of the first level, where the user may have written notes', () => {
     const mine = `${EXAMPLE}\n# My summary\n\nCall them on Monday.\n`;
     expect(replaceSection(mine, second())).toBe(mine);
