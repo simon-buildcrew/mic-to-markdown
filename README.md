@@ -6,7 +6,7 @@ A static web app for Chrome and Edge that turns recordings from an Insta360 Mic 
 2. It joins the 30-minute WAV files that the mic splits a long recording into.
 3. It cuts each recording into chunks of at most 14 minutes and compresses them in the browser with ffmpeg.wasm.
 4. It sends the chunks to Google's `gemini-transcribe-1` with speaker diarization.
-5. It writes `YYYY-MM-DD_HH-MM_transkript.md` into a local folder you pick.
+5. It writes one Markdown file per topic into a local folder you pick. A topic is one recording, or several that belong together.
 
 Everything runs in the browser. The Gemini API key stays in the browser's local storage.
 
@@ -17,7 +17,16 @@ Open https://simon-buildcrew.github.io/mic-to-markdown/ in Chrome or Edge on a c
 1. Connect the microphone and choose its folder under "Recordings". A folder with copied WAV files works too. The app opens it read-only and cannot change or delete a recording.
 2. Choose the folder for the Markdown files under "Transcripts".
 3. Enter a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
-4. Press "Transcribe" on a recording. Keep this tab in front and the computer plugged in until the file name appears: browsers slow down hidden tabs, and a sleeping computer stops the work.
+4. Select what belongs together, and press "Transcribe". Several recordings become one file, one after another. A name is optional and becomes part of the file name. Keep this tab in front and the computer plugged in until the file name appears: browsers slow down hidden tabs, and a sleeping computer stops the work.
+
+The days are lanes on one clock, the newest on top; on a narrow screen they are a list.
+
+- Click a recording to select it, drag over a lane to select a stretch, or hold Shift and click to select up to there. Recordings under 10 seconds and those with a topic are left out of a stretch; "Include" adds them.
+- By keyboard, Tab reaches a lane and the arrow keys its recordings. Space selects, Shift with an arrow key extends, P plays, Enter goes on to the name, Escape closes the bar at the bottom.
+- A dashed frame suggests a topic: recordings without a long break between them. "Make a topic" accepts it. The slider sets how long a break has to be to end a group.
+- "Play 10 s" plays the start of a recording, and each further press the next ten seconds. Quiet recordings are raised to a level you can hear.
+- "Keep as a topic" prepares a topic without transcribing it. Prepared topics are stored in this browser only, and "Undo" takes back changes to them until a transcription starts.
+- "Add to" puts recordings into another topic. In a finished topic they go to the end of its file, and what the file has stays as it is, your edits included.
 
 If a run fails or you cancel it, the finished parts are kept in the browser for 30 days, and "Transcribe" continues from there. This also works after the tab was closed, after the microphone was reconnected, or the next day when the daily quota was used up. If only saving the file failed, press "Save again" or download the transcript; nothing is sent to Google again.
 
@@ -58,7 +67,7 @@ Source: audio_261221_085754_32bit_orig.wav
 - `R1-S2` is the second speaker of recording 1. A `> Note` marks a stretch whose words are missing.
 - You can edit the file: correct words, replace `R1-S1` by a name, add notes. Leave three things as they are: the front matter, the `## Recording` headings and the `Source:` lines. The `Source:` lines tell the app which recordings the file covers. If you delete a recording's section, the app lists it as not transcribed again.
 - A new transcript never replaces a file; it takes the next free name, such as `2026-12-21_08-57_2_transkript.md`. The app asks first when the folder already has a transcript that lists one of the recording's files.
-- "Transcribe again" asks first. It then replaces only the recording's section and discards the edits in it. If you change that section after you agreed, the app does not touch it.
+- "Transcribe again" asks first. For a selected recording it replaces only that recording's section and discards the edits in it; for a topic it replaces the whole file. If you change that text after you agreed, the app does not touch it.
 - Transcripts of earlier versions list their recordings under `source_files`. They stay as they are and keep counting. "Transcribe again" replaces such a file as a whole, or writes a new one when it covers more than this recording.
 
 ## Development
