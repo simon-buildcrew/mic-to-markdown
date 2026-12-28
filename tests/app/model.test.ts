@@ -1338,3 +1338,84 @@ describe('the gaps of a topic', () => {
     expect(t.gaps().map((g) => [g.files.length, g.recording === undefined])).toEqual([[2, true], [1, false]]);
   });
 });
+
+describe('transcripts without a recording', () => {
+  const doc = (file: string, title = 'Kitchen') => `---\ntitle: "${title}"\nmodel: m\nsource_files:\n  - ${file}\n---\nHello`;
+  const OLD = '2026-11-02_08-00_transkript.md';
+  const others = (m: AppModel) => m.otherTranscripts.map((t) => t.fileName);
+
+  it('are listed beside the topics, the newest first, until their recording is back', async () => {
+    const t = await setup();
+    const back = 'audio_261102_080000_orig.wav';
+    t.workspace.files.set('2026-10-01_08-00_transkript.md', doc('audio_261001_080000_orig.wav', 'Older'));
+    t.workspace.files.set(OLD, doc(back));
+    t.workspace.files.set(TRANSCRIPT, doc(FILE));
+    await t.model.scan();
+    expect(t.model.otherTranscripts).toEqual([{ fileName: OLD, title: 'Kitchen' }, { fileName: '2026-10-01_08-00_transkript.md', title: 'Older' }]);
+    expect(t.model.topics).toMatchObject([{ id: TRANSCRIPT }]);
+    t.tree[back] = wav(back);
+    await t.model.scan();
+    expect(others(t.model)).toEqual(['2026-10-01_08-00_transkript.md']);
+  });
+
+  /** The app without a recordings folder. */
+  function alone(workspace: FakeDir) {
+    const model = new AppModel({ encode: async () => new Uint8Array(), fetch: async () => answer(), apiKey: () => '', isOnline: () => true, now, ...databases(), openStore: () => ({ read: async () => null, write: async () => {} }) });
+    model.setWorkspace(workspace);
+    return model;
+  }
+
+  it('are all transcripts while no microphone is chosen, and leave the list when it shows their recording', async () => {
+    const model = alone(new FakeDir({ [TRANSCRIPT]: doc(FILE), [OLD]: doc('gone.wav'), 'notes.md': 'mine' }));
+    await model.scan();
+    expect(others(model)).toEqual([TRANSCRIPT, OLD]);
+    expect([model.scanned, model.statusErrors]).toEqual([false, []]);
+    model.setMic(fakeMic({ [FILE]: wav(FILE) }));
+    await model.scan();
+    expect(others(model)).toEqual([OLD]);
+  });
+
+  it('are all transcripts when the chosen microphone cannot be read', async () => {
+    const t = await setup();
+    t.workspace.files.set(TRANSCRIPT, doc(FILE));
+    const gone = fakeMic({});
+    gone.entries = () => {
+      throw new DOMException('gone', 'NotFoundError');
+    };
+    t.model.setMic(gone);
+    await t.model.scan();
+    expect(t.model.scanError).toMatch(/no longer reachable/);
+    expect(others(t.model)).toEqual([TRANSCRIPT]);
+  });
+
+  it('are those of the folder chosen last, and an error names a folder that cannot be read', async () => {
+    const first = new FakeDir({ [OLD]: doc('gone.wav') });
+    const model = alone(first);
+    const slow = model.scan();
+    model.setWorkspace(new FakeDir({ [TRANSCRIPT]: doc(FILE) }));
+    await Promise.all([slow, model.scan()]);
+    expect(others(model)).toEqual([TRANSCRIPT]);
+    first.gone = true;
+    model.setWorkspace(first);
+    await model.scan();
+    expect(others(model)).toEqual([]);
+    expect(model.statusErrors).toEqual([expect.stringMatching(/transcripts folder could not be read/)]);
+    model.setWorkspace(new FakeDir());
+    await model.scan();
+    expect(model.statusErrors).toEqual([]);
+  });
+
+  it('do not lose the news of a job that ends while the microphone cannot be read', async () => {
+    const t = await setup();
+    await start(t.model, MORNING);
+    await settled(t.model, MORNING);
+    await start(t.model, NOON);
+    vi.spyOn(t.model.mic!, 'entries').mockImplementation(() => {
+      throw new DOMException('gone', 'NotFoundError');
+    });
+    await t.model.scan();
+    await settled(t.model, NOON);
+    expect(t.status()).toEqual({ [MORNING]: 'transcribed', [NOON]: 'transcribed' });
+    expect(others(t.model)).toEqual([]);
+  });
+});

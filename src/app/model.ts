@@ -137,8 +137,6 @@ export class AppModel extends EventTarget {
   /** Whether the current mic folder has been read. */
   scanned = false;
   scanError?: string;
-  /** What could not be read or written of the recordings' statuses. The list then shows what is known without it. */
-  statusErrors: string[] = [];
   /** Why the drafts are not read from the browser's storage or not stored there. */
   draftsError?: string;
   /** By the id of the topic: a draft's id or a transcript's file name. */
@@ -152,6 +150,11 @@ export class AppModel extends EventTarget {
 
   private views: RecordingView[] = [];
   private transcripts: (TopicView & { kind: 'transcript'; sources: Set<string> })[] = [];
+  /** All transcripts in the folder, as last read. */
+  private transcriptFiles: TranscriptFile[] = [];
+  private transcriptsError?: string;
+  /** What else could not be read or written of the statuses. */
+  private recordingErrors: string[] = [];
   private history: History = NO_CHANGES;
   private draftsRead?: Promise<void>;
   /** Stored drafts that could not be read must not be written over. */
@@ -186,6 +189,19 @@ export class AppModel extends EventTarget {
   get topics(): TopicView[] {
     const drafts = this.history.drafts.map((draft): TopicView => ({ kind: 'draft', id: draft.id, draft, missing: draft.recordings.filter((r) => !this.view(r.key)) }));
     return [...drafts, ...this.transcripts.map(({ sources: _, ...topic }) => topic)];
+  }
+
+  /** The transcripts in the folder that cover no recording in the list, newest first by their names. */
+  get otherTranscripts(): { fileName: string; title: string | null }[] {
+    return this.transcriptFiles
+      .filter((f) => !this.transcripts.some((t) => t.id === f.fileName))
+      .map(({ fileName, title }) => ({ fileName, title }))
+      .sort((a, b) => (a.fileName < b.fileName ? 1 : -1));
+  }
+
+  /** What could not be read or written of the recordings' statuses. The list then shows what is known without it. */
+  get statusErrors(): string[] {
+    return [...(this.transcriptsError ? [this.transcriptsError] : []), ...this.recordingErrors];
   }
 
   get busy(): boolean {
@@ -268,10 +284,12 @@ export class AppModel extends EventTarget {
     this.scanned = false;
     this.views = [];
     this.transcripts = [];
+    this.transcriptFiles = [];
+    this.transcriptsError = undefined;
     this.recordingFiles = [];
     this.unreadable = [];
     this.scanError = undefined;
-    this.statusErrors = [];
+    this.recordingErrors = [];
     this.recordErrors = [];
     this.statusReads++;
     this.dropSettled();
@@ -280,6 +298,7 @@ export class AppModel extends EventTarget {
 
   setWorkspace(dir: DirHandle) {
     this.workspace = dir;
+    this.transcriptFiles = [];
     this.dropSettled();
     // What an earlier attempt to save found was about the other folder.
     for (const [key, u] of this.unsaved) this.unsaved.set(key, { ...u, error: undefined });
@@ -292,9 +311,12 @@ export class AppModel extends EventTarget {
     for (const [key, u] of this.unsaved) if (u.downloaded) this.unsaved.delete(key);
   }
 
-  /** Reads the mic folder. A call during a scan makes that scan start over, so it ends with the folders now chosen. */
+  /**
+   * Reads the mic folder, or the transcripts folder alone while there is no mic. A call during a scan makes that scan
+   * start over, so it ends with the folders now chosen.
+   */
   async scan(): Promise<void> {
-    if (!this.mic) return;
+    if (!this.mic) return this.readTranscriptsAlone();
     this.scanAgain = true;
     if (this.scanning) return;
     this.scanning = true;
@@ -321,9 +343,30 @@ export class AppModel extends EventTarget {
         this.scanned = true;
       } catch (e) {
         this.scanError = isGone(e) ? MIC_UNREACHABLE : errorText(e);
+        await this.readTranscriptsAlone();
       }
     }
     this.scanning = false;
+    this.changed();
+  }
+
+  /** The transcripts in the target folder, or why they cannot be read. */
+  private async listTranscripts(workspace: DirHandle | undefined): Promise<{ files: TranscriptFile[]; error?: string }> {
+    try {
+      return { files: workspace ? await readTranscripts(workspace) : [] };
+    } catch (e) {
+      return { files: [], error: `The transcripts folder could not be read: ${errorText(e)}` };
+    }
+  }
+
+  /** Reads the transcripts when no recordings can be listed. The statuses stay as they are. */
+  private async readTranscriptsAlone() {
+    const { workspace, statusReads } = this;
+    const { files, error } = await this.listTranscripts(workspace);
+    // A read of the statuses that began meanwhile lists the transcripts too.
+    if (workspace !== this.workspace || statusReads !== this.statusReads) return;
+    this.transcriptFiles = files;
+    this.transcriptsError = error;
     this.changed();
   }
 
@@ -334,20 +377,17 @@ export class AppModel extends EventTarget {
     const errors: string[] = [];
     const empty: State = { schemaVersion: 1, updatedAt: this.deps.now().toISOString(), settings: SETTINGS, files: {}, sessions: {} };
     let state = empty;
-    let transcripts: TranscriptFile[] = [];
     try {
       state = (await this.store!.read()) ?? empty;
     } catch (e) {
       errors.push(`The record of finished transcripts could not be read: ${errorText(e)}`);
     }
-    try {
-      if (workspace) transcripts = await readTranscripts(workspace);
-    } catch (e) {
-      errors.push(`The transcripts folder could not be read: ${errorText(e)}`);
-    }
+    const { files: transcripts, error } = await this.listTranscripts(workspace);
     if (read !== this.statusReads) return;
     state = reconcileFromTranscripts(transcripts, state, Object.fromEntries(recordingFiles.map((r) => [r.name, r])));
-    this.statusErrors = [...errors, ...(this.partsError ? [this.partsError] : []), ...this.recordErrors];
+    this.transcriptFiles = transcripts;
+    this.transcriptsError = error;
+    this.recordingErrors = [...errors, ...(this.partsError ? [this.partsError] : []), ...this.recordErrors];
     this.listed = recordingFiles;
     /**
      * The transcript that has the words of each file. The microphone can use a file name again, so another transcript
