@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  excludeFile,
   groupSessions,
   isRecordingFile,
-  mergeSessions,
   nameTimestampMs,
   overlappingFiles,
-  splitSession,
   type RecordingFile,
 } from '../src/core/sessionGrouper';
 
@@ -81,38 +78,6 @@ describe('groupSessions', () => {
   it('orders files inside a session by start time whatever the input order', () => {
     const [s] = groupSessions([rec('093000'), rec('090000')], 10);
     expect(s!.files.map((f) => f.name)).toEqual([rec('090000').name, rec('093000').name]);
-  });
-});
-
-describe('manual session edits', () => {
-  const twoSessions = () => groupSessions(['090000', '093000', '140000', '143000'].map((t) => rec(t)), 10);
-
-  it('merges two sessions into one under the earlier id', () => {
-    const [afternoon, morning] = twoSessions();
-    const merged = mergeSessions(afternoon!, morning!);
-    expect(merged.id).toBe('2026-12-11_09-00');
-    expect(merged.files.map((f) => f.name.slice(13, 19))).toEqual(['090000', '093000', '140000', '143000']);
-  });
-
-  it('splits a session before the named file', () => {
-    const [afternoon, morning] = twoSessions();
-    const merged = mergeSessions(morning!, afternoon!);
-    const [a, b] = splitSession(merged, rec('140000').name);
-    expect(a.files).toHaveLength(2);
-    expect(b.files).toHaveLength(2);
-    expect(b.id).toBe('2026-12-11_14-00');
-  });
-
-  it('refuses to split at the first file, which would leave an empty session', () => {
-    const [, morning] = twoSessions();
-    expect(() => splitSession(morning!, rec('090000').name)).toThrow(/first file/);
-  });
-
-  it('excludes a file and keeps the session start at its first remaining file', () => {
-    const [, morning] = twoSessions();
-    const s = excludeFile(morning!, rec('090000').name);
-    expect(s.files.map((f) => f.name)).toEqual([rec('093000').name]);
-    expect(s.startedAtMs).toBe(local(2026, 12, 11, 9, 30));
   });
 });
 

@@ -111,25 +111,3 @@ export function overlappingFiles(s: Session): string[] {
   }
   return [...names];
 }
-
-/** One session holding both sessions' files, under the id of the one that starts first. */
-export function mergeSessions(a: Session, b: Session): Session {
-  const first = a.startedAtMs <= b.startedAtMs ? a : b;
-  return makeSession([...a.files, ...b.files], first.id);
-}
-
-/** Two sessions: the files before `atFile`, and `atFile` with the files after it. */
-export function splitSession(s: Session, atFile: string): [Session, Session] {
-  const i = s.files.findIndex((f) => f.name === atFile);
-  if (i < 0) throw new Error(`${atFile} is not in session ${s.id}`);
-  if (i === 0) throw new Error(`cannot split session ${s.id} at its first file`);
-  return [makeSession(s.files.slice(0, i), s.id), makeSession(s.files.slice(i))];
-}
-
-/** The session without `name`. The id stays, so state and transcript keep referring to the same session. */
-export function excludeFile(s: Session, name: string): Session {
-  const files = s.files.filter((f) => f.name !== name);
-  if (files.length === s.files.length) throw new Error(`${name} is not in session ${s.id}`);
-  if (files.length === 0) throw new Error(`excluding ${name} would leave session ${s.id} empty`);
-  return makeSession(files, s.id);
-}
