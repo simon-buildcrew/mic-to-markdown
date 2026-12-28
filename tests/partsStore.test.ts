@@ -58,6 +58,42 @@ describe('PartsStore', () => {
     expect(earlier.finished('old')).toBe(0);
   });
 
+  it('reads the parts that are still good when an expired one cannot be deleted', async () => {
+    const db = `p${dbs++}`;
+    await open(db, NOW - 31 * DAY).of('a').set(0, part('one'));
+    await open(db).of('b').set(0, part('two'));
+    vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementation(() => {
+      throw new DOMException('disk full', 'QuotaExceededError');
+    });
+    const tab = open(db);
+    await tab.load();
+    expect([tab.finished('a'), tab.finished('b')]).toEqual([0, 1]);
+  });
+
+  it('forgets every recording it is told to when the first one cannot be deleted, also after the next read', async () => {
+    const db = `p${dbs++}`;
+    const tab = open(db);
+    for (const key of ['a', 'b', 'c']) await tab.of(key).set(0, part(key));
+    const refused = vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(() => {
+      throw new DOMException('disk full', 'QuotaExceededError');
+    });
+    await expect(tab.drop(['a', 'b'])).rejects.toThrow('disk full');
+    expect(['a', 'b', 'c'].map((k) => tab.finished(k))).toEqual([0, 0, 1]);
+    refused.mockImplementation(() => {
+      throw new DOMException('disk full', 'QuotaExceededError');
+    });
+    await tab.load();
+    expect(['a', 'b', 'c'].map((k) => tab.finished(k))).toEqual([0, 0, 1]);
+    // What a new run finishes stays apart from the old parts.
+    await tab.of('a').set(1, part('new'));
+    expect([tab.finished('a'), tab.untilClosed('a')]).toEqual([1, true]);
+    refused.mockRestore();
+    const next = open(db);
+    await tab.of('a').set(1, part('new'));
+    await next.load();
+    expect([next.of('a').get(0), next.of('a').get(1), next.finished('b')]).toEqual([undefined, part('new'), 0]);
+  });
+
   it('keeps the parts in memory when the browser refuses to store them, and says so', async () => {
     const db = `p${dbs++}`;
     const tab = open(db);
