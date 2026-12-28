@@ -1279,3 +1279,62 @@ it.each(['discard', 'unassign'] as const)('forgets the failure of a draft that i
   else t.model.unassign([keyOf(t.model, MORNING)]);
   expect(t.model.jobs.size).toBe(0);
 });
+
+describe('the gaps of a topic', () => {
+  const TOPIC = 'gaps_transkript.md';
+  const recording = (name: string, h: number, warnings: { atSec: number; text: string }[]) => ({ startedAtMs: new Date(2026, 11, 27, h).getTime(), endedAtMs: new Date(2026, 11, 27, h, 2).getTime(), files: [{ name }], words: [{ speaker: 'S1', startSec: 0, endSec: 1, text: 'First' }], links: [], warnings });
+  const NOTE = { atSec: 10, text: 'no words for the next 70 s; the transcription may be incomplete.' };
+  const text = () => renderTopic({ name: 'Gaps', model: 'm' }, [recording(FILE, 9, []), recording(NOON_FILE, 12, [NOTE])]);
+  async function withGap(body = text()) {
+    const t = await setup();
+    t.workspace.files.set(TOPIC, body);
+    await t.model.scan();
+    const gaps = () => t.model.topics.flatMap((x) => (x.kind === 'transcript' ? x.gaps : []));
+    return { ...t, gaps };
+  }
+
+  it('name the recording, the place, the length and the reason', async () => {
+    const t = await withGap();
+    expect(t.gaps()).toEqual([{ recording: keyOf(t.model, NOON), files: [NOON_FILE], atSec: 10, lengthSec: 70, reason: expect.stringContaining('can be silence') }]);
+    expect(t.status()).toEqual({ [NOON]: 'notes', [MORNING]: 'transcribed' });
+  });
+
+  it('end when the user deletes the line, while the record keeps its warning for the cleanup', async () => {
+    const t = await setup();
+    await start(t.model, NOON);
+    await done(t.model, NOON);
+    const name = `${NOON}_transkript.md`;
+    const message = () => t.state()!.files[NOON_FILE]!.errorMessage;
+    t.workspace.files.set(name, `${t.workspace.files.get(name)}\n> Note [00:00:10]: no words for the next 70 s\n`);
+    // As a run that found the gap records it.
+    t.state()!.files[NOON_FILE]!.errorMessage ??= 'missing words';
+    await t.model.scan();
+    expect(t.status()[NOON]).toBe('notes');
+    t.workspace.files.set(name, t.workspace.files.get(name)!.replace(/^> Note .*$/gm, ''));
+    await t.model.scan();
+    expect(t.status()[NOON]).toBe('transcribed');
+    expect(message()).toBeTruthy();
+  });
+
+  it('cannot be played when the recording is not in the folder, or a new one has its file name', async () => {
+    const t = await withGap();
+    const kept = t.tree[NOON_FILE]!;
+    delete t.tree[NOON_FILE];
+    await t.model.scan();
+    expect(t.gaps()).toMatchObject([{ files: [NOON_FILE], atSec: 10 }]);
+    expect(t.gaps()[0]!.recording).toBeUndefined();
+    t.tree[NOON_FILE] = kept;
+    await t.model.scan();
+    expect(t.gaps()[0]!.recording).toBe(keyOf(t.model, NOON));
+    t.workspace.files.set('newer_transkript.md', renderTopic({ name: '', model: 'm' }, [recording(NOON_FILE, 12, [])]));
+    await t.model.scan();
+    expect(t.model.recordings.find((r) => r.session.id === NOON)!.outputFile).toBe('newer_transkript.md');
+    expect(t.gaps()).toHaveLength(1);
+    expect(t.gaps()[0]!.recording).toBeUndefined();
+  });
+
+  it('cannot be played when the note is about two recordings', async () => {
+    const t = await withGap(text().replace('| Recording |', '> Note [00:00:00]: mine\n\n| Recording |'));
+    expect(t.gaps().map((g) => [g.files.length, g.recording === undefined])).toEqual([[2, true], [1, false]]);
+  });
+});

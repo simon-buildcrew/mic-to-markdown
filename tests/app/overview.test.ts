@@ -7,7 +7,7 @@ const view = (key: string, h: number, over: Partial<RecordingView> = {}): Record
 const draft = (id: string, keys: [string, number][], over: { name?: string; extends?: string } = {}): TopicView & { kind: 'draft' } => ({
   kind: 'draft', id, missing: [], draft: { id, name: '', recordings: keys.map(([key, h]) => ({ key, startedAtMs: at(h), durationSec: 1200 })), ...over },
 });
-const file = (id: string, recordings: string[], title: string | null = null): TopicView => ({ kind: 'transcript', id, title, extendable: true, recordings, complete: true });
+const file = (id: string, recordings: string[], title: string | null = null): TopicView => ({ kind: 'transcript', id, title, extendable: true, recordings, complete: true, gaps: [] });
 
 describe('overview', () => {
   it('shows a draft that adds to a transcript as one topic with it', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { assembleTranscript, linkSpeakers, type ChunkWords, type Word } from '../src/core/transcript';
-import type { Chunk } from '../src/core/wavHeader';
+import { assembleTranscript, fromWall, linkSpeakers, toWall, type ChunkWords, type Word } from '../src/core/transcript';
+import { planChunks, type Chunk } from '../src/core/wavHeader';
 
 const FMT = { audioFormat: 3, sampleRate: 48000, numChannels: 1, bitsPerSample: 32, blockAlign: 4 };
 
@@ -158,5 +158,21 @@ describe('linkSpeakers', () => {
     const b = { chunk: B, words: say('spk_1', 2, 'wer reviewt das heute') };
     expect(linkSpeakers([a, b], 'cautious').labels[1]).toEqual({ spk_1: 'S1' });
     expect(linkSpeakers([a, b], 'cautious', { minVotes: 5 }).labels[1]).toEqual({ spk_1: 'S2' });
+  });
+});
+
+describe('fromWall', () => {
+  const format = { audioFormat: 1, sampleRate: 100, numChannels: 1, bitsPerSample: 16, blockAlign: 2 };
+  // 20 s of audio, a break of 1.6 s, and 30 s more.
+  const chunk = planChunks([['a.wav', 20, 0], ['b.wav', 30, 21.6]].map(([name, sec, at]) => ({ name: name as string, format, dataOffset: 44, dataSize: (sec as number) * 200, wallStartSec: at as number })), 1000, 0)[0]!;
+
+  it('gives back the place in the audio of every time that toWall gives', () => {
+    expect(toWall(chunk, 25)).toBeCloseTo(26.6);
+    for (let t = 0; t < 50; t += 0.5) expect(fromWall(chunk, toWall(chunk, t))).toBeCloseTo(t);
+  });
+
+  it('gives the start of the next file for a time in the break before it, and never a place outside the audio', () => {
+    expect(fromWall(chunk, 21)).toBeCloseTo(20);
+    expect([fromWall(chunk, -5), fromWall(chunk, 500)]).toEqual([0, 50]);
   });
 });

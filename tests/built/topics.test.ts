@@ -262,3 +262,29 @@ it('never scrolls sideways, and shows lanes from 700 pixels of width on', async 
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   }
 });
+
+it('shows where words are missing, plays the place, and forgets it when the line is deleted', async () => {
+  const page = await open();
+  await block(page, '09:00').click();
+  await button(page, 'Transcribe').click();
+  await page.getByText('Transcribed, gaps to check').first().waitFor({ timeout: 30_000 });
+  const bar = page.getByRole('region', { name: 'Topic A' });
+  await bar.getByText('1 gap to check').waitFor();
+  await bar.getByText(/^Mon 21 Dec, 09:00, 0:04 into the recording, 2 min long\. Gemini returned no words here\. It can be silence\.$/).waitFor();
+  await bar.getByRole('button', { name: 'Play the gap at 0:04' }).click();
+  await page.getByText(/^Playing Mon 21 Dec, 09:00, 0:04 to 0:14$/).waitFor();
+
+  await page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('workspace');
+    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) {
+      const file = await dir.getFileHandle(name);
+      const text = (await (await file.getFile()).text()).replace(/^> Note .*$/gm, '');
+      const w = await file.createWritable();
+      await w.write(text);
+      await w.close();
+    }
+  });
+  await button(page, 'Read the folder again').click();
+  await expect.poll(() => page.getByText(/gaps? to check/).count()).toBe(0);
+  await page.getByText('Transcribed', { exact: true }).first().waitFor();
+});

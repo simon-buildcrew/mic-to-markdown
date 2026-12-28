@@ -4,11 +4,12 @@ import { css, html, nothing, type TemplateResult } from 'lit';
 import { repeat } from 'lit/directives/repeat.js';
 import { lengthText } from '../core/markdown';
 import { hasDate, overlappingFiles } from '../core/sessionGrouper';
+import type { Gap } from './gaps';
 import type { Job, Unsaved } from './model';
 import type { Topic, TopicRecordingView } from './overview';
-import { playIcon } from './playback';
+import { playIcon, playStretch } from './playback';
 import type { Screen } from './screen';
-import { dayText, keptText, plural, progressText, progressValue, questionText, retryText, spanText, STATUS, timeText } from './texts';
+import { clockText, dayText, keptText, plural, progressText, progressValue, questionText, recordingText, retryText, spanText, STATUS, timeText } from './texts';
 
 /**
  * The handler of a button that appears where another one was. Ignores the second click of a double-click: it was meant
@@ -125,6 +126,25 @@ export function unsavedView(s: Screen, key: string, u: Unsaved): TemplateResult 
 export const overlapView = (files: string[]) =>
   files.length ? html`<p class="warning">These files overlap in time, so what they share is transcribed more than once: ${files.join(', ')}</p>` : nothing;
 
+/** Where Gemini gave no words, so that the user can listen whether something is missing. */
+export function gapsView(s: Screen, gaps: Gap[], open: boolean): TemplateResult | typeof nothing {
+  if (gaps.length === 0) return nothing;
+  const row = (g: Gap) => {
+    const start = g.recording === undefined ? undefined : s.recording(g.recording)?.session.startedAtMs;
+    const place = g.atSec === undefined ? 'Without a time' : `${clockText(g.atSec)} into the recording`;
+    const when = start === undefined || g.atSec === undefined ? g.files.join(', ') : hasDate(start) ? recordingText(start + g.atSec * 1000) : 'Without a date';
+    return html`<li>
+      ${g.recording !== undefined && g.atSec !== undefined ? playStretch(s, g.recording, { atSec: g.atSec, lengthSec: g.lengthSec }, `the gap at ${clockText(g.atSec)}`) : html`<span></span>`}
+      <span><b>${when}</b>, ${place}${g.lengthSec === undefined ? '' : `, ${spanText(g.lengthSec)} long`}. ${g.reason}${g.recording === undefined && g.atSec !== undefined ? ' It cannot be played, because the recording is not on the microphone or the line is about several.' : ''}</span>
+    </li>`;
+  };
+  return html`<details class="gaps" ?open=${open}>
+    <summary>${plural(gaps.length, 'gap')} to check</summary>
+    <ul>${gaps.map(row)}</ul>
+    <p class="hint">Each press plays ten seconds. Quiet sound is made louder, so silence can hiss. If nothing is missing, delete the line that starts with “> Note” and this time in the transcript, then press “Read the folder again”.</p>
+  </details>`;
+}
+
 function chip(s: Screen, t: Topic, r: TopicRecordingView, severalDays: boolean, locked: boolean): TemplateResult {
   const what = hasDate(r.startedAtMs) ? `${severalDays ? `${dayOf(r)}, ` : ''}${timeText(r.startedAtMs)}` : 'without a date';
   const tone = r.isMissing ? 'missing' : r.isNew && t.transcript ? 'new' : '';
@@ -185,6 +205,7 @@ export function topicCard(s: Screen, t: Topic, inBar = false): TemplateResult {
     <p class="hint">${plural(t.recordings.length, 'recording')}, ${lengthText(sum(t.recordings))}. ${whenText(t.recordings)}</p>
     <ul class="chips" aria-label=${`Recordings of topic ${t.letter}`}>${t.recordings.map((r) => chip(s, t, r, severalDays, locked))}</ul>
     ${files ? html`<p class="file">${files}</p>` : nothing}
+    ${gapsView(s, t.transcript?.gaps ?? [], inBar)}
     ${missing.length
       ? html`<p class="warning">${missing.length === 1 ? 'A recording of this topic is not on the microphone, or its file has changed. Transcribe the topic when it is back, or take it out.' : `${missing.length} recordings of this topic are not on the microphone, or their files have changed. Transcribe the topic when they are back, or take them out.`}</p>`
       : nothing}
@@ -243,6 +264,10 @@ export const topicStyles = css`
   .chip.new, .chip.missing { border-style: dashed; border-color: var(--warn); }
   .chip.missing { padding-left: 10px; }
   .chip:has(.out) { padding-right: 0; }
+  .gaps ul { list-style: none; padding: 0; margin: 6px 0; display: grid; gap: 4px; }
+  .gaps li { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 4px; }
+  .gaps li > :last-child { padding-top: 4px; }
+  .gaps summary { color: var(--warn); font-weight: 600; }
   .out { display: inline-grid; place-items: center; width: 28px; height: 28px; padding: 0; border: 0; background: none; color: var(--muted); }
   .out svg { width: 10px; height: 10px; stroke: currentColor; stroke-width: 1.6; }
   progress { width: 100%; accent-color: var(--accent); }

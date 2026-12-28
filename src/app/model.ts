@@ -28,6 +28,7 @@ import { groupSessions, spanOf, type Session } from '../core/sessionGrouper';
 import { readTranscripts, reconcileFromTranscripts, type StateStore, type TranscriptFile } from '../core/stateStore';
 import { DEFAULT_LINK_POLICY } from '../core/transcript';
 import type { Settings, State } from '../core/types';
+import { gapOf, type Gap } from './gaps';
 import { scanMic, type MicScan, type ScanDir } from './scan';
 import { assign, changed, discard, NO_CHANGES, remove, rename, undone, written, type Draft, type DraftRecording, type History, type ListedRecording } from './topics';
 import type { TopicStore } from './topicStore';
@@ -76,6 +77,7 @@ export type TopicView =
       recordings: string[];
       /** Whether all its recordings are in the folder and have their words in this file, so that the whole topic can be transcribed again. */
       complete: boolean;
+      gaps: Gap[];
     };
 
 export interface Job {
@@ -352,23 +354,34 @@ export class AppModel extends EventTarget {
      * that lists the name can be about an earlier recording.
      */
     const covered = new Map<string, string>();
+    const byName = new Map(transcripts.map((t) => [t.fileName, t]));
     this.views = groupSessions(recordingFiles, SETTINGS.sessionGapSec).map((session) => {
       const statuses = session.files.map((f) => recordingStatus(f, state.files[f.name]));
       const isDone = (s: (typeof statuses)[number]) => s === 'transcribed' || s === 'incomplete';
       session.files.forEach((f, i) => isDone(statuses[i]!) && covered.set(f.name, state.files[f.name]!.outputFile!));
       const done = statuses.every(isDone);
+      // The transcript decides, because the user deletes a note there once nothing is missing. The record keeps it, and
+      // is all there is when the transcript is not in the folder.
+      const hasNotes = session.files.some((f, i) => {
+        const transcript = byName.get(covered.get(f.name) ?? '');
+        return transcript ? transcript.sources.some((s) => s.name === f.name && s.hasNotes) : statuses[i] === 'incomplete';
+      });
       return {
         key: recordingKey(session.files),
         session,
-        status: !done ? 'pending' : statuses.includes('incomplete') ? 'notes' : 'transcribed',
+        status: !done ? 'pending' : hasNotes ? 'notes' : 'transcribed',
         outputFile: done ? (state.files[session.files[0]!.name]?.outputFile ?? undefined) : undefined,
       };
     });
-    this.transcripts = transcripts.flatMap(({ fileName, title, extendable, sources }) => {
+    this.transcripts = transcripts.flatMap(({ fileName, title, extendable, sources, notes }) => {
       const names = new Set(sources.map((s) => s.name));
       const recordings = this.views.filter((v) => v.session.files.some((f) => names.has(f.name) && covered.get(f.name) === fileName)).map((v) => v.key);
+      /** The recording of exactly these files. A name alone can belong to a new recording, and other files to a longer one. */
+      const recordingOf = (files: string[]) =>
+        this.views.find((v) => v.session.files.length === files.length && v.session.files.every((f) => files.includes(f.name) && covered.get(f.name) === fileName))?.key;
+      const gaps = notes.map((n) => gapOf(n, n.atSec === undefined ? undefined : recordingOf(n.files)));
       const complete = [...names].every((n) => covered.get(n) === fileName);
-      return recordings.length ? [{ kind: 'transcript' as const, id: fileName, title, extendable, recordings, complete, sources: names }] : [];
+      return recordings.length ? [{ kind: 'transcript' as const, id: fileName, title, extendable, recordings, complete, gaps, sources: names }] : [];
     });
   }
 

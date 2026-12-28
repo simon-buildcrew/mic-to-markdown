@@ -9,7 +9,7 @@ import type { Topic } from './overview';
 import { playButton, playing } from './playback';
 import { secondsOf, type Screen } from './screen';
 import { keptText, plural, STATUS } from './texts';
-import { badge, jobView, overlapView, topicCard, whenText } from './topic-list';
+import { badge, gapsView, jobView, overlapView, topicCard, whenText } from './topic-list';
 
 /** More targets than this go into a list to choose from. */
 const TARGETS_SHOWN = 3;
@@ -82,6 +82,7 @@ function selection(s: Screen): TemplateResult {
           </ul>
         </details>`
       : nothing}
+    ${gapsView(s, topic?.transcript?.gaps.filter((g) => g.recording === one!.key) ?? [], true)}
     ${transcribed.length && !one
       ? html`<p class="warning">${transcribed.length === 1 ? 'One of them is transcribed already. Another topic sends it' : `${transcribed.length} of them are transcribed already. Another topic sends them`} to Google again, and the earlier transcript stays as it is.</p>`
       : nothing}

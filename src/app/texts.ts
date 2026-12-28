@@ -23,7 +23,13 @@ export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n ==
 /** Like `lengthText`, without "0 min" after full hours. */
 export const spanText = (sec: number) => lengthText(sec).replace(/ h 0 min$/, ' h');
 
-export const STATUS: Record<RecordingStatus, string> = { pending: 'Not transcribed', transcribed: 'Transcribed', notes: 'Transcribed, parts missing' };
+export const STATUS: Record<RecordingStatus, string> = { pending: 'Not transcribed', transcribed: 'Transcribed', notes: 'Transcribed, gaps to check' };
+
+/** A place in a recording: "12:30", or "1:02:30" after an hour. */
+export function clockText(sec: number): string {
+  const pad = (n: number) => String(Math.floor(n)).padStart(2, '0');
+  return sec < 3600 ? `${Math.floor(sec / 60)}:${pad(sec % 60)}` : `${Math.floor(sec / 3600)}:${pad((sec % 3600) / 60)}:${pad(sec % 60)}`;
+}
 
 export function progressText(p: Progress | undefined): string {
   if (!p) return 'Starting';

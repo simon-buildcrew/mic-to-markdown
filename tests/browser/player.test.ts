@@ -127,3 +127,40 @@ it('says that the microphone is gone when the recording cannot be read', async (
   expect(player.playing).toBeUndefined();
   expect(player.error).toEqual({ key: 'a', text: expect.stringMatching(/no longer reachable/) });
 });
+
+/** The pitch of what is heard, in Hz. */
+function pitch(): number {
+  const bins = new Float32Array(ear!.frequencyBinCount);
+  ear!.getFloatFrequencyData(bins);
+  return (bins.indexOf(Math.max(...bins)) * ear!.context.sampleRate) / ear!.fftSize;
+}
+
+it('plays a gap in the second file from its place on the clock, up to its end, and then again', async () => {
+  // 440 Hz for 20 s, a break of 5 s, then 880 Hz: on the clock the gap starts at 27 s, in the audio at 22 s.
+  const [a, b] = [tone('a.wav', 20, 0.1), tone('b.wav', 30, 0.1, 880)];
+  const both: RecordingInput = { files: [a.files[0]!, { ...b.files[0]!, startedAtMs: 25_000 }] };
+  const gap = { atSec: 27, lengthSec: 15 };
+  const played = [];
+  for (let i = 0; i < 3; i++) {
+    await player.press('x', both, gap);
+    played.push([player.playing!.fromSec, player.playing!.toSec]);
+  }
+  expect(played).toEqual([[27, 37], [37, 42], [27, 37]]);
+  await vi.waitFor(() => expect([Math.abs(pitch() - 880) < 60, Math.abs(pitch() - 440) < 60]).toEqual([true, false]));
+  await player.press('x', both, { atSec: 2, lengthSec: 15 });
+  expect(player.playing).toMatchObject({ fromSec: 2, toSec: 12 });
+  await vi.waitFor(() => expect(Math.abs(pitch() - 440)).toBeLessThan(60));
+  expect(player.nextSec('x', 50)).toBe(0);
+  await player.press('x', both);
+  expect(player.playing).toMatchObject({ fromSec: 0, toSec: 10 });
+});
+
+it('plays a gap without a length on to the end of the recording', async () => {
+  const a = tone('a.wav', 25, 0.1);
+  const played = [];
+  for (let i = 0; i < 3; i++) {
+    await player.press('a', a, { atSec: 12 });
+    played.push([player.playing!.fromSec, player.playing!.toSec]);
+  }
+  expect(played).toEqual([[12, 22], [22, 25], [12, 22]]);
+});

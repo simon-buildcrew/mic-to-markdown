@@ -136,6 +136,7 @@ describe('parseTranscript', () => {
       model: 'gemini-transcribe-1',
       sources: [{ name: FIRST, hasNotes: false }, ...SECOND.map((name) => ({ name, hasNotes: true }))],
       extendable: true,
+      notes: [expect.objectContaining({ files: SECOND })],
     });
     expect(parseTranscript(EXAMPLE.replaceAll('\n', '\r\n'))).toEqual(parseTranscript(EXAMPLE));
   });
@@ -170,6 +171,7 @@ describe('parseTranscript', () => {
         model: 'gemini-transcribe-1',
         sources: [{ name: 'a_orig.wav', hasNotes: false }, { name: 'b, c.wav', hasNotes: false }],
         extendable: false,
+        notes: [],
       });
     }
   });
@@ -178,9 +180,20 @@ describe('parseTranscript', () => {
     expect(parseTranscript(old('\n  - a.wav\n  - b.wav', '> Note [00:14:00]: missing')).sources.map((s) => s.hasNotes)).toEqual([true, true]);
   });
 
+  it('gives each note with its files and its time, also when it was changed by hand', () => {
+    const notes = (text: string) => parseTranscript(text).notes.map(({ files, atSec, text }) => [files, atSec, text]);
+    const base = EXAMPLE.replace(/^> Note .*\n/gm, '');
+    expect(notes(base)).toEqual([]);
+    expect(notes(base.replace('**[00:00:02] R1-S1:**', '> Note [00:01:05]: no words for the next 75 s; and so on\n\n**[00:00:02] R1-S1:**'))).toEqual([[[FIRST], 65, 'no words for the next 75 s; and so on']]);
+    expect(notes(`${base}\n> Note [01:00:00]: gone\n`)).toEqual([[SECOND, 3600, 'gone']]);
+    expect(notes(`${base}\n> Note [later]: listen again\n`)).toEqual([[SECOND, undefined, 'listen again']]);
+    expect(notes(base.replace('| Recording |', '> Note [00:00:00]: mine\n\n| Recording |'))).toEqual([[[FIRST, ...SECOND], 0, 'mine']]);
+    expect(notes(old('\n  - a.wav\n  - b.wav', '> Note [00:14:00]: missing'))).toEqual([[['a.wav', 'b.wav'], 840, 'missing']]);
+  });
+
   it('finds no recordings in other Markdown', () => {
-    expect(parseTranscript('# Notes\n\nSource: a.wav\n')).toEqual({ title: 'Notes', model: null, sources: [], extendable: false });
-    expect(parseTranscript('')).toEqual({ title: null, model: null, sources: [], extendable: false });
+    expect(parseTranscript('# Notes\n\nSource: a.wav\n')).toEqual({ title: 'Notes', model: null, sources: [], extendable: false, notes: [] });
+    expect(parseTranscript('')).toEqual({ title: null, model: null, sources: [], extendable: false, notes: [] });
   });
 
   it('reads a topic file with unresolved Git conflicts, but does not call it extendable', () => {

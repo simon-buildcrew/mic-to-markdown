@@ -64,7 +64,7 @@ Source: audio_261221_085754_32bit_orig.wav
 > Note [00:03:10]: no words for the next 75 s; the transcription may be incomplete.
 ```
 
-- `R1-S2` is the second speaker of recording 1. A `> Note` marks a stretch whose words are missing.
+- `R1-S2` is the second speaker of recording 1. A `> Note` marks a gap: a stretch for which Gemini gave no words, often because it was silent. The app lists the gaps of a topic with a button that plays each of them. If nothing is missing, delete the line and press "Read the folder again".
 - You can edit the file: correct words, replace `R1-S1` by a name, add notes. Leave three things as they are: the front matter, the `## Recording` headings and the `Source:` lines. The `Source:` lines tell the app which recordings the file covers. If you delete a recording's section, the app lists it as not transcribed again.
 - A new transcript never replaces a file; it takes the next free name, such as `2026-12-21_08-57_2_transkript.md`. The app asks first when the folder already has a transcript that lists one of the recording's files.
 - "Transcribe again" asks first. For a selected recording it replaces only that recording's section and discards the edits in it; for a topic it replaces the whole file. If you change that text after you agreed, the app does not touch it.

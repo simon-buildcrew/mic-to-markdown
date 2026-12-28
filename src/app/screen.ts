@@ -6,7 +6,7 @@ import { byTime, spanOf } from '../core/sessionGrouper';
 import { canFold, daysOf, type Day } from './lanes';
 import type { AppModel, Job, RecordingView, Unsaved } from './model';
 import { Letters, overview, type Topic } from './overview';
-import { Player } from './player';
+import { Player, type Stretch } from './player';
 import { collect, include, isCollected, keepOnly, NOTHING, range, release, toggle, type Candidate, type Selection } from './selection';
 import { plural } from './texts';
 import { isShort, suggestGroups } from './topics';
@@ -328,10 +328,10 @@ export class Screen {
 
   // Playback
 
-  play(key: string) {
+  play(key: string, stretch?: Stretch) {
     this.lastKey = key;
     const audio = this.model.audioOf(key);
-    if (audio) void this.player.press(key, audio);
+    if (audio) void this.player.press(key, audio, stretch);
   }
 
   /** A topic must stay in sight, so its day is not folded. */

@@ -178,6 +178,15 @@ export function renderTopic(topic: TopicMeta, recordings: TopicRecording[]): str
   ].join('\n');
 }
 
+/** A `> Note` line: words are missing at this place. */
+export interface TranscriptNote {
+  /** The recording files it is about. */
+  files: string[];
+  /** Seconds on the clock since the recording started. Missing when the line has no readable time, as after an edit. */
+  atSec?: number;
+  text: string;
+}
+
 /** What a transcript in the folder covers. */
 export interface ParsedTranscript {
   title: string | null;
@@ -186,6 +195,7 @@ export interface ParsedTranscript {
   sources: { name: string; hasNotes: boolean }[];
   /** Whether a recording can be added to the file. */
   extendable: boolean;
+  notes: TranscriptNote[];
 }
 
 interface Line {
@@ -236,6 +246,13 @@ function sourceFilesList(front: string): string[] {
 
 const sourceOf = (line: string) => /^Source:[ \t]*(\S.*?\.wav)[ \t]*$/i.exec(line)?.[1];
 const isNote = (line: string) => line.startsWith('> Note [');
+
+function noteOf(line: string, files: string[]): TranscriptNote {
+  const [, inBrackets = '', text = ''] = /^> Note \[([^\]]*)\]?:?\s*(.*)$/.exec(line)!;
+  const time = /^(\d+):(\d\d):(\d\d)$/.exec(inBrackets);
+  return { files, ...(time ? { atSec: Number(time[1]) * 3600 + Number(time[2]) * 60 + Number(time[3]) } : {}), text: text.trim() };
+}
+
 const HAS_CONFLICT = /^(?:<{7}|>{7})(?: |\r?$)/m;
 
 /** A text's front matter, with LF line ends, and where the text below it starts. */
@@ -256,37 +273,40 @@ export function parseTranscript(text: string): ParsedTranscript {
   const isTopic = field('format') === FORMAT;
 
   if (!isTopic) {
-    const hasNotes = body.some(isNote);
-    return { title, model, sources: sourceFilesList(front).map((name) => ({ name, hasNotes })), extendable: false };
+    const files = sourceFilesList(front);
+    const notes = body.filter(isNote).map((line) => noteOf(line, files));
+    return { title, model, sources: files.map((name) => ({ name, hasNotes: notes.length > 0 })), extendable: false, notes };
   }
 
-  const sources = new Map<string, boolean>();
+  const sources = new Set<string>();
+  const notes: TranscriptNote[] = [];
   /** The files of the `Source:` lines above the current line, which a note there is about. */
   let group: string[] = [];
   let groupOpen = false;
-  let noteAboveAll = false;
   for (const line of body) {
     const source = sourceOf(line);
     if (source) {
       if (!groupOpen) group = [];
       groupOpen = true;
       group.push(source);
-      if (!sources.has(source)) sources.set(source, false);
+      sources.add(source);
     } else if (isNote(line)) {
       groupOpen = false;
-      if (group.length === 0) noteAboveAll = true;
-      for (const name of group) sources.set(name, true);
+      notes.push(noteOf(line, group));
     } else if (/^(?:#+ |\*\*\[)/.test(line)) {
       // Only a heading or spoken words end a group: with a remark between two `Source:` lines, a note still is
       // about both files.
       groupOpen = false;
     }
   }
+  // A note above all recordings can be about any of them.
+  for (const note of notes) if (note.files.length === 0) note.files = [...sources];
   return {
     title,
     model,
-    sources: [...sources].map(([name, hasNotes]) => ({ name, hasNotes: hasNotes || noteAboveAll })),
+    sources: [...sources].map((name) => ({ name, hasNotes: notes.some((n) => n.files.includes(name)) })),
     extendable: !HAS_CONFLICT.test(text),
+    notes,
   };
 }
 

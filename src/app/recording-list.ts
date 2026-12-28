@@ -40,7 +40,7 @@ function row(s: Screen, r: RecordingView, stretch: Stretch): TemplateResult {
   const locked = s.model.isLocked(r.key);
   const dated = hasDate(startedAtMs);
   const own = s.topicOf.get(r.key);
-  const note = r.status === 'notes' ? 'Parts missing' : r.status !== 'pending' ? '' : own?.transcript ? 'Not in the file yet' : !own && isShort(r) ? `Under 10 s${stretch.topic ? ', not in this topic' : stretch.group ? ', left out' : ''}` : '';
+  const note = r.status === 'notes' ? 'Gaps to check' : r.status !== 'pending' ? '' : own?.transcript ? 'Not in the file yet' : !own && isShort(r) ? `Under 10 s${stretch.topic ? ', not in this topic' : stretch.group ? ', left out' : ''}` : '';
   return html`<li data-key=${r.key} class="recording ${stretch.recordings.length > 1 && !own && isShort(r) ? 'aside' : ''}">
     <label>
       <input type="checkbox" aria-label=${blockLabel(r, own)} ?disabled=${locked} .checked=${live(s.selection.keys.has(r.key))} @change=${() => s.press(r.key)} />

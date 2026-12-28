@@ -138,7 +138,7 @@ it('offers no topic whose file already lists a file of the same name, and says s
 it('warns when a recording of a finished topic has a file that is not transcribed', async () => {
   const t = await setup();
   await t.transcribe(t.a);
-  expect(statusOf(t.screen, t.screen.topics[0]!).text).toBe('Transcribed, parts missing');
+  expect(statusOf(t.screen, t.screen.topics[0]!).text).toBe('Transcribed, gaps to check');
   // It starts when the first file ends, so the two are one recording.
   t.tree['audio_261227_090140_orig.wav'] = wav('audio_261227_090140_orig.wav');
   await t.model.scan();

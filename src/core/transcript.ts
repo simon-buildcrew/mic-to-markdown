@@ -191,6 +191,17 @@ export function toWall(chunk: Chunk, t: number): number {
 }
 
 /**
+ * The inverse of `toWall`: seconds into the chunk's audio. A time in the break between two files gives the start of the
+ * second one. Where two files overlap in time, the later one counts.
+ */
+export function fromWall(chunk: Chunk, wallSec: number): number {
+  const at = chunk.ranges.findLastIndex((r) => r.wallStartSec <= wallSec);
+  if (at < 0) return 0;
+  const { chunkOffsetSec, wallStartSec } = chunk.ranges[at]!;
+  return Math.min(chunkOffsetSec + wallSec - wallStartSec, chunk.ranges[at + 1]?.chunkOffsetSec ?? chunk.durationSec);
+}
+
+/**
  * Where the transcript switches from chunk `prev` to chunk `cur`: which of each chunk's words, by run-audio
  * time on that chunk's own clock, stay.
  *
