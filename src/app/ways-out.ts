@@ -20,46 +20,58 @@ export interface Outcome {
   isError: boolean;
 }
 
-interface Press {
-  folder: DirHandle;
-  outcome?: Outcome;
-  /** Was read too late for the click. The next press on Share passes it on. */
-  file?: File;
+/** Where the files are. `listing` is another object after each reading of the folder. */
+export interface Source {
+  folder?: DirHandle;
+  listing: object;
 }
 
-const isRefused = (e: unknown) => e instanceof DOMException && e.name === 'NotAllowedError';
-/** The user closed the share menu, or it is still open from an earlier press. */
-const isNoFailure = (e: unknown) => e instanceof DOMException && (e.name === 'AbortError' || e.name === 'InvalidStateError');
+interface Press {
+  folder: DirHandle;
+  listing: object;
+  outcome?: Outcome;
+  /** Was read too late for the click. The next press on Share passes it on. */
+  kept?: { file: File; at: number };
+}
+
+/** Later than this, the user expects Share to pass on what is in the file by then. */
+const KEPT_MS = 60_000;
+
+const isNamed = (e: unknown, name: string) => e instanceof DOMException && e.name === name;
 
 export class WaysOut {
-  /** The latest press on each file. */
+  /** By file name. */
   private readonly presses = new Map<string, Press>();
+  /** On any file, because there is one clipboard. */
+  private latestCopy?: Press;
 
   constructor(
-    private readonly folder: () => DirHandle | undefined,
+    private readonly source: () => Source,
     private readonly actions: FileActions,
     private readonly redraw: () => void,
+    private readonly now: () => number = Date.now,
   ) {}
 
   get canShare(): boolean {
     return this.actions.canShare;
   }
 
-  /** What the latest press on this file led to, unless another folder was chosen since. */
+  /** What the latest press on this file led to, unless the folder was read again or another one chosen since. */
   outcomeOf(fileName: string): Outcome | undefined {
     return this.latest(fileName)?.outcome;
   }
 
   private latest(fileName: string): Press | undefined {
     const press = this.presses.get(fileName);
-    return press?.folder === this.folder() ? press : undefined;
+    const { folder, listing } = this.source();
+    return press?.folder === folder && press?.listing === listing ? press : undefined;
   }
 
-  /** Runs one press, up to its first wait during the click. `run` returns what to say. */
+  /** `run` starts at once, while the click still counts. It returns the message for the card. */
   private async press(fileName: string, run: (press: Press) => Promise<string | undefined>): Promise<void> {
-    const folder = this.folder();
+    const { folder, listing } = this.source();
     if (!folder) return;
-    const press: Press = { folder };
+    const press: Press = { folder, listing };
     this.presses.set(fileName, press);
     this.redraw();
     press.outcome = await run(press).then(
@@ -70,33 +82,43 @@ export class WaysOut {
   }
 
   copy(fileName: string): Promise<void> {
-    return this.press(fileName, async ({ folder }) => {
-      const text = readExactly(folder, fileName).then((t) => {
+    return this.press(fileName, async (press) => {
+      const isLatest = () => this.latestCopy === press;
+      if (this.latestCopy && !this.latestCopy.outcome?.isError) this.latestCopy.outcome = undefined;
+      this.latestCopy = press;
+      const text = readExactly(press.folder, fileName).then((t) => {
+        // A text that arrives now would replace the one copied since.
+        if (!isLatest()) throw new Error('Another transcript was copied meanwhile.');
         if (t === null) throw new Error(`${fileName} is not saved as UTF-8, so some letters would be lost. Download it instead.`);
         // The byte order mark belongs to the file, not to its text.
         return t.replace(/^\uFEFF/, '');
       });
       const copied = this.actions.copy(text).catch((e: unknown) => {
-        throw isRefused(e) ? new Error('The browser refused to copy. Keep this tab in front and press Copy again.') : e;
+        throw isNamed(e, 'NotAllowedError') ? new Error('The browser refused to copy. Keep this tab in front and press Copy again.') : e;
       });
       // When the file cannot be read, both fail, and only the reading knows why.
-      await Promise.all([text, copied]);
-      return 'Copied.';
+      await Promise.all([text, copied]).catch((e: unknown) => {
+        if (isLatest()) throw e;
+      });
+      return isLatest() ? 'Copied.' : undefined;
     });
   }
 
   /** As a `.txt` file, because Chrome does not share `.md`. */
   share(fileName: string): Promise<void> {
-    const kept = this.latest(fileName)?.file;
+    const earlier = this.latest(fileName)?.kept;
+    const kept = earlier && this.now() - earlier.at < KEPT_MS ? earlier.file : undefined;
     return this.press(fileName, async (press) => {
       const file = kept ?? new File([await readBytes(press.folder, fileName)], fileName.replace(/\.md$/, '.txt'), { type: 'text/plain' });
       try {
         await this.actions.share(file);
       } catch (e) {
-        if (isNoFailure(e)) return undefined;
-        if (!isRefused(e)) throw e;
+        // The user closed the menu.
+        if (isNamed(e, 'AbortError')) return undefined;
+        if (isNamed(e, 'InvalidStateError')) return 'The share menu is still open.';
+        if (!isNamed(e, 'NotAllowedError')) throw e;
         if (kept) throw new Error('The browser refused to share the file. Download it instead.');
-        press.file = file;
+        press.kept = { file, at: this.now() };
         return 'Press Share again.';
       }
       return undefined;

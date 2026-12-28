@@ -34,7 +34,7 @@ Each transcript in the folder has buttons that pass on its file as it is at that
 
 - "Copy" puts the whole text on the clipboard.
 - "Share" opens the system's share menu, for reading the transcript in another app. It sends a `.txt` file, because Chrome does not share `.md`, and the app does not recognise that file as a transcript. The button is there only where the browser can share files.
-- "Download" saves a copy as a `.md` file, for example to bring it into the transcripts folder of another computer. Keep its name: only files whose names end in `_transkript.md` count, so not one that the browser renamed to `..._transkript (1).md`.
+- "Download" saves a copy as a `.md` file, for example to bring it into the transcripts folder of another computer. Keep its name: only files whose names end in `_transkript.md` count. A copy that the browser named `..._transkript (1).md` does not.
 
 "Transcripts without a recording" lists the files whose recordings are not on the microphone, or are in a newer transcript. Until a microphone is read, these are all transcripts.
 

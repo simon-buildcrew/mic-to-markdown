@@ -5,13 +5,13 @@ import { FFmpeg, FFFSType } from '@ffmpeg/ffmpeg';
 
 /**
  * The most bytes ffmpeg reads from the recording at once, and the largest value its WAV reader accepts. Without it
- * ffmpeg asks for 32 KB at a time, about 4,900 requests for a 14-minute chunk. With the microphone attached to a phone
- * by USB such a chunk took three to five minutes.
+ * ffmpeg asks for 32 KB at a time, about 4,900 requests for a 14-minute chunk, and
+ * each of them can be slow on a microphone that is attached to a phone.
  */
 export const READ_BYTES = 4 * 1024 * 1024;
 
 /**
- * The spec's command: remove rumble below 80 Hz, even out loud and quiet speakers (dynaudnorm, at most 20 dB
+ * The command: remove rumble below 80 Hz, even out loud and quiet speakers (dynaudnorm, at most 20 dB
  * of gain from m=10), then mono 16 kHz MP3 at 64 kbit/s.
  */
 export function ffmpegArgs(input: string, output: string): string[] {

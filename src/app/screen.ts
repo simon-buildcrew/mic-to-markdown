@@ -54,7 +54,7 @@ export class Screen {
     private readonly redraw: () => void,
     readonly files: FileActions,
   ) {
-    this.waysOut = new WaysOut(() => model.workspace, files, redraw);
+    this.waysOut = new WaysOut(() => ({ folder: model.workspace, listing: model.listing }), files, redraw);
     this.player.addEventListener('change', redraw);
   }
 

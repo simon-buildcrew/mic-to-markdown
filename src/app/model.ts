@@ -153,7 +153,9 @@ export class AppModel extends EventTarget {
   /** All transcripts in the folder, as last read. */
   private transcriptFiles: TranscriptFile[] = [];
   private transcriptsError?: string;
-  /** What else could not be read or written of the statuses. */
+  /** The record of this microphone as last read. */
+  private lastState?: State;
+  /** Errors about the statuses, without those of the transcripts folder. */
   private recordingErrors: string[] = [];
   private history: History = NO_CHANGES;
   private draftsRead?: Promise<void>;
@@ -189,6 +191,16 @@ export class AppModel extends EventTarget {
   get topics(): TopicView[] {
     const drafts = this.history.drafts.map((draft): TopicView => ({ kind: 'draft', id: draft.id, draft, missing: draft.recordings.filter((r) => !this.view(r.key)) }));
     return [...drafts, ...this.transcripts.map(({ sources: _, ...topic }) => topic)];
+  }
+
+  /** Changes whenever the transcripts folder was read or another one was chosen. */
+  get listing(): object {
+    return this.transcriptFiles;
+  }
+
+  /** False also until a folder that was just chosen has been read: its file of this name can be another transcript. */
+  hasTranscript(fileName: string): boolean {
+    return this.transcriptFiles.some((f) => f.fileName === fileName);
   }
 
   /** The transcripts in the folder that cover no recording in the list, newest first by their names. */
@@ -285,6 +297,7 @@ export class AppModel extends EventTarget {
     this.views = [];
     this.transcripts = [];
     this.transcriptFiles = [];
+    this.lastState = undefined;
     this.transcriptsError = undefined;
     this.recordingFiles = [];
     this.unreadable = [];
@@ -317,7 +330,11 @@ export class AppModel extends EventTarget {
    * start over, so it ends with the folders now chosen.
    */
   async scan(): Promise<void> {
-    if (!this.mic) return this.readTranscriptsAlone();
+    if (!this.mic) {
+      await this.readStatuses();
+      this.changed();
+      return;
+    }
     this.scanAgain = true;
     if (this.scanning) return;
     this.scanning = true;
@@ -344,8 +361,8 @@ export class AppModel extends EventTarget {
         this.scanned = true;
       } catch (e) {
         this.scanError = isGone(e) ? MIC_UNREACHABLE : errorText(e);
-        // A microphone that was read before keeps its list, and that list needs its topics.
-        await (this.scanned ? this.readStatuses() : this.readTranscriptsAlone());
+        // Recordings that were read before stay listed, so their topics must come from the folder chosen now.
+        await this.readStatuses();
       }
     }
     this.scanning = false;
@@ -361,26 +378,17 @@ export class AppModel extends EventTarget {
     }
   }
 
-  /** Reads the transcripts when no recordings can be listed. The statuses stay as they are. */
-  private async readTranscriptsAlone() {
-    const { statusReads } = this;
-    const { files, error } = await this.listTranscripts(this.workspace);
-    // Another folder was chosen meanwhile, or a read of the statuses began, which lists the transcripts too.
-    if (statusReads !== this.statusReads) return;
-    this.transcriptFiles = files;
-    this.transcriptsError = error;
-    this.changed();
-  }
-
   /** Lists the recordings with their statuses. It never fails: a status that cannot be read counts as `pending`. */
   private async readStatuses() {
     const read = ++this.statusReads;
     const { recordingFiles, workspace } = this;
     const errors: string[] = [];
     const empty: State = { schemaVersion: 1, updatedAt: this.deps.now().toISOString(), settings: SETTINGS, files: {}, sessions: {} };
-    let state = empty;
+    // An unplugged microphone can hide the record. What it said before still holds.
+    let state = this.lastState ?? empty;
     try {
-      state = (await this.store!.read()) ?? empty;
+      state = (await this.store?.read()) ?? empty;
+      if (read === this.statusReads) this.lastState = state;
     } catch (e) {
       errors.push(`The record of finished transcripts could not be read: ${errorText(e)}`);
     }

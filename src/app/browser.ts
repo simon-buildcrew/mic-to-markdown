@@ -70,7 +70,7 @@ export function browserFileActions(): FileActions {
     canShare,
     async copy(text) {
       const blob = text.then((t) => new Blob([t], { type: 'text/plain' }));
-      // The caller has `text` and says why it failed.
+      // Without this, a failed read is reported as unhandled when the clipboard gave up first.
       blob.catch(() => {});
       await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
     },

@@ -12,8 +12,8 @@ import type { Screen } from './screen';
 import { clockText, dayText, keptText, plural, progressText, progressValue, questionText, recordingText, retryText, spanText, STATUS, timeText } from './texts';
 
 /**
- * The handler of a button that appears where another one was. Ignores the second click of a double-click: it was meant
- * for the button that stood here before.
+ * The handler of a button that must not run twice, or that appears where another one was. Ignores the second click of a
+ * double-click.
  */
 export const once = (run: () => void) => (e: MouseEvent) => {
   if (e.detail < 2) run();
@@ -125,8 +125,8 @@ function waysOutView({ waysOut }: Screen, fileName: string): TemplateResult {
   const outcome = waysOut.outcomeOf(fileName);
   return html`
     <div class="actions" role="group" aria-label=${fileName}>
-      <button @click=${once(() => void waysOut.copy(fileName))}>Copy</button>
-      ${waysOut.canShare ? html`<button @click=${once(() => void waysOut.share(fileName))}>Share</button>` : nothing}
+      <button @click=${() => void waysOut.copy(fileName)}>Copy</button>
+      ${waysOut.canShare ? html`<button @click=${() => void waysOut.share(fileName)}>Share</button>` : nothing}
       <button @click=${once(() => void waysOut.download(fileName))}>Download</button>
       <span class="hint" role="status">${outcome && !outcome.isError ? outcome.text : nothing}</span>
     </div>
@@ -216,7 +216,7 @@ export function topicCard(s: Screen, t: Topic, inBar = false): TemplateResult {
     <p class="hint">${plural(t.recordings.length, 'recording')}, ${lengthText(sum(t.recordings))}. ${whenText(t.recordings)}</p>
     <ul class="chips" aria-label=${`Recordings of topic ${t.letter}`}>${t.recordings.map((r) => chip(s, t, r, severalDays, locked))}</ul>
     ${files ? html`<p class="file">${files}</p>` : nothing}
-    ${t.transcript ? waysOutView(s, t.transcript.id) : nothing}
+    ${t.transcript && model.hasTranscript(t.transcript.id) ? waysOutView(s, t.transcript.id) : nothing}
     ${gapsView(s, t.transcript?.gaps ?? [], inBar)}
     ${missing.length
       ? html`<p class="warning">${missing.length === 1 ? 'A recording of this topic is not on the microphone, or its file has changed. Transcribe the topic when it is back, or take it out.' : `${missing.length} recordings of this topic are not on the microphone, or their files have changed. Transcribe the topic when they are back, or take them out.`}</p>`
@@ -268,7 +268,7 @@ export function otherTranscripts(s: Screen): TemplateResult | typeof nothing {
   return html`
     <section aria-labelledby="others">
       <h2 id="others">Transcripts without a recording</h2>
-      <p class="hint">${scanned ? 'Their recordings are not on the microphone, or are in a newer transcript.' : 'The microphone is not connected, so all files of the transcripts folder are here.'}</p>
+      <p class="hint">${scanned ? 'Their recordings are not on the microphone, or are in a newer transcript.' : 'No microphone has been read, so all transcripts of the folder are here.'}</p>
       <ul class="topics">
         ${repeat(files, (f) => f.fileName, ({ fileName, title }) => html`<li class="card">
           <h3>${title ?? fileName}</h3>

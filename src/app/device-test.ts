@@ -20,7 +20,7 @@ const NOISE_SEC = 840;
 const TEST_FILE = 'mic-to-markdown-test.md';
 const TEST_TEXT = 'Written by the device test of Mic-to-Markdown. You can delete this file.\n';
 /** Differs from the other text, so that step 4 does not take the file for its own and delete it. */
-const MICROPHONE_TEXT = 'Written to the microphone by the device test of Mic-to-Markdown. You can delete this file.\n';
+const MICROPHONE_TEXT = 'Written to the microphone by the device test of Mic-to-Markdown. You can delete this file.';
 
 const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
 const fileText = (f: File) => `${f.size} bytes, modified ${f.lastModified} (${new Date(f.lastModified).toLocaleString('sv')})`;
@@ -32,7 +32,7 @@ function noise(seconds: number): Blob {
   return new Blob([header, ...Array<Blob>(seconds).fill(second)]);
 }
 
-/** Reads all of a file in pieces and returns how many milliseconds each took. */
+/** Reads all of a file in pieces and returns how many milliseconds each took, shortest first. */
 async function timePieces(blob: Blob): Promise<number[]> {
   const times: number[] = [];
   for (let at = 0; at < blob.size; at += READ_BYTES) {
@@ -79,6 +79,8 @@ class DeviceTest extends LitElement {
   private readonly encoder = new ChunkEncoder({ coreURL, wasmURL });
   private recordings: MicRecording[] = [];
   private microphone?: FileSystemDirectoryHandle;
+  /** Whether step 1 has read it and found recordings. */
+  private isMicrophoneRead = false;
   private isBusy = false;
   private copied = '';
 
@@ -117,7 +119,9 @@ class DeviceTest extends LitElement {
     this.run('Open the microphone', async () => {
       const dir = await this.log.step('folder picker', () => window.showDirectoryPicker({ id: 'test-recordings', mode: 'read' }), (d) => `folder "${d.name}"`);
       this.microphone = dir;
+      this.isMicrophoneRead = false;
       await this.look(dir as unknown as ScanDir, true);
+      this.isMicrophoneRead = this.recordings.length > 0;
     });
 
   private openFiles = (e: Event) => {
@@ -179,7 +183,8 @@ class DeviceTest extends LitElement {
       try {
         const chunks = planChunks(segmentsOf({ files: [{ name, blob: file, header, startedAtMs: 0 }] }), SETTINGS.chunkDurationSec, SETTINGS.chunkOverlapSec);
         const wavOf = (chunk: (typeof chunks)[number]) => chunkBlob(new Map([[name, file]]), chunk);
-        await this.log.step(`read part 1 in pieces of ${megabytes(READ_BYTES)}`, () => timePieces(wavOf(chunks[0]!)), (ms) => `${plural(ms.length, 'piece')}, shortest ${ms[0]} ms, median ${ms[ms.length >> 1]} ms, longest ${ms.at(-1)} ms`);
+        // The last part, because the phone may keep in memory what was read, and the first parts are compressed below.
+        await this.log.step(`read part ${chunks.length} of ${chunks.length} in pieces of ${megabytes(READ_BYTES)}`, () => timePieces(wavOf(chunks.at(-1)!)), (ms) => `${plural(ms.length, 'piece')}, shortest ${ms[0]} ms, median ${ms[ms.length >> 1]} ms, longest ${ms.at(-1)} ms`);
         // Loaded apart from the encoding, because the core is 32 MB that may still have to be downloaded.
         const download = async () => (await Promise.all([coreURL, wasmURL].map(async (url) => this.fetched(url)))).reduce((sum, b) => sum + b.size, 0);
         // On a first visit the app stores the same file for use without a network, and Chrome can then fail this download.
@@ -207,8 +212,7 @@ class DeviceTest extends LitElement {
   /** Whether a folder is the microphone, or can be: "Write a test file" writes nothing there. */
   private async hasRecordings(dir: FileSystemDirectoryHandle): Promise<boolean> {
     if (this.microphone && ((await this.microphone.resolve(dir)) || (await dir.resolve(this.microphone)))) return true;
-    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) if (/\.wav$/i.test(name)) return true;
-    return false;
+    return hasWav(dir as unknown as ScanDir);
   }
 
   private write = () =>
@@ -216,7 +220,7 @@ class DeviceTest extends LitElement {
       const { log } = this;
       const dir = await log.step('folder picker', () => window.showDirectoryPicker({ id: 'test-target', mode: 'readwrite' }), (d) => `folder "${d.name}"`);
       if (await log.step('look for recordings', () => this.hasRecordings(dir), String)) return log.add('this folder has recordings, so nothing is written there; choose another one');
-      if (await this.writeTestFile(dir, TEST_TEXT)) await log.step('delete it', () => dir.removeEntry(TEST_FILE));
+      if (await this.writeTestFile(dir, TEST_TEXT, TEST_TEXT)) await log.step('delete it', () => dir.removeEntry(TEST_FILE));
     });
 
   private writeToMicrophone = () =>
@@ -224,15 +228,32 @@ class DeviceTest extends LitElement {
       const { log } = this;
       const microphone = this.microphone!;
       const dir = await log.step('folder picker', () => window.showDirectoryPicker({ id: 'test-microphone', mode: 'readwrite', startIn: microphone }), (d) => `folder "${d.name}"`);
-      // Empty for the microphone itself, null for a folder elsewhere.
-      const path = await log.step('look where it is', () => microphone.resolve(dir), (p) => (p ? [microphone.name, ...p].join('/') : 'not on the microphone'));
-      if (!path?.length) return log.add('this is not a folder inside the microphone of step 1, so nothing is written there; choose another one');
+      const sameName = () => microphone.getDirectoryHandle(dir.name).then(
+        () => true,
+        (e: unknown) => {
+          if (isNotFound(e)) return false;
+          throw e;
+        },
+      );
+      // Empty for the microphone itself. Android gives null for every other folder, also for one on the microphone;
+      // then only the name can be compared here, and the file is looked for on the microphone below.
+      const path = await log.step('look where it is', () => microphone.resolve(dir), (p) => (p ? [microphone.name, ...p].join('/') : 'the browser does not say'));
+      const isInside = path ? path.length > 0 : await log.step(`look for a folder "${dir.name}" on the microphone`, sameName, String);
+      if (!isInside) return log.add('this is not a folder of the microphone of step 1, so nothing is written there; choose another one');
       if (await log.step('look for recordings', () => hasWav(dir as unknown as ScanDir), String)) return log.add('this folder has recordings, so nothing is written there; choose another one');
-      if (await this.writeTestFile(dir, MICROPHONE_TEXT)) log.add(`${TEST_FILE} stays there; eject the microphone, record something, and open it again with step 1`);
+      // The time tells this file from one that an earlier try left on the microphone.
+      const content = `${MICROPHONE_TEXT} ${new Date().toISOString()}\n`;
+      if (!(await this.writeTestFile(dir, content, MICROPHONE_TEXT))) return;
+      if (!path) {
+        const onMicrophone = async () => (await (await (await microphone.getDirectoryHandle(dir.name)).getFileHandle(TEST_FILE)).getFile()).text();
+        const found = await log.step('look for the file on the microphone', onMicrophone, (text) => (text === content ? 'same text' : 'another text')).catch(() => undefined);
+        if (found !== content) return log.add(`the file is NOT on the microphone, but in another folder "${dir.name}"; you can delete it there`);
+      }
+      log.add('the file is on the microphone and stays there; eject the microphone, record something, and open it again with step 1');
     });
 
-  /** Writes the test file and reads it back. False when a file of that name is there that is not from this test. */
-  private async writeTestFile(dir: FileSystemDirectoryHandle, content: string): Promise<boolean> {
+  /** Writes the test file and reads it back. False when a file of that name is there that does not start with `own`. */
+  private async writeTestFile(dir: FileSystemDirectoryHandle, content: string, own: string): Promise<boolean> {
     const { log } = this;
     const read = () => dir.getFileHandle(TEST_FILE).then(async (h) => (await h.getFile()).text()).catch((e: unknown) => {
       if (isNotFound(e)) return undefined;
@@ -240,7 +261,7 @@ class DeviceTest extends LitElement {
     });
     const existing = await log.step(`look for an earlier ${TEST_FILE}`, read, (text) => (text === undefined ? 'none' : `${text.length} characters`));
     // An empty one is what an earlier try left that could not write.
-    if (existing !== undefined && existing !== '' && existing !== content) {
+    if (existing !== undefined && existing !== '' && !existing.startsWith(own)) {
       log.add(`${TEST_FILE} is there and not from this test; it stays as it is`);
       return false;
     }
@@ -248,7 +269,11 @@ class DeviceTest extends LitElement {
     const writable = await log.step('open it for writing', () => file.createWritable());
     await log.step('write', () => writable.write(content));
     await log.step('close', () => writable.close());
-    await log.step('read it back', async () => (await file.getFile()).text(), (text) => (text === content ? 'same text' : `DIFFERENT text of ${text.length} characters`));
+    const readBack = async () => {
+      const text = await (await file.getFile()).text();
+      if (text !== content) throw new Error(`a DIFFERENT text of ${text.length} characters`);
+    };
+    await log.step('read it back', readBack, () => 'same text');
     return true;
   }
 
@@ -271,7 +296,7 @@ class DeviceTest extends LitElement {
     return html`
       <main>
         <h1>Device test</h1>
-        <p>Tries whether Mic-to-Markdown can work on this device. Nothing is sent anywhere, and the recordings are only read. Press the buttons from top to bottom, then copy the log. Step 5 is a separate try; read it first.</p>
+        <p>Tries whether Mic-to-Markdown can work on this device. Nothing is sent anywhere, and the recordings are only read. Press the buttons from top to bottom, then copy the log. Read step 5 before you press its button.</p>
         <ol>
           <li>
             <h2>1. Open the microphone</h2>
@@ -296,8 +321,8 @@ class DeviceTest extends LitElement {
           <li>
             <h2>5. Write to the microphone</h2>
             <p class="warning">Copy the recordings off the microphone first. Nobody has tried yet whether it still records and plays after something else has written to it.</p>
-            <p class="hint">${this.microphone ? 'Create a folder “Transcripts” on the microphone, or choose the one that is there. A small file is written into it and stays. Then eject the microphone, record something, and check with step 1 that the old and the new recordings are there.' : 'Needs the microphone from step 1.'}</p>
-            <button ?disabled=${busy || !this.microphone} @click=${this.writeToMicrophone}>Write to the microphone</button>
+            <p class="hint">${this.isMicrophoneRead ? 'In the picker, create a folder “Transcripts” directly on the microphone, or choose the one that is there. Do not choose the microphone itself: that would allow this site to change all of it. A small file is written into it and stays. Then eject the microphone, record something, and check with step 1 that the old and the new recordings are there.' : 'Needs a microphone with recordings from step 1.'}</p>
+            <button ?disabled=${busy || !this.isMicrophoneRead} @click=${this.writeToMicrophone}>Write to the microphone</button>
           </li>
         </ol>
         <section aria-labelledby="log">

@@ -1472,7 +1472,7 @@ describe('transcripts without a recording', () => {
     expect(others(model)).toEqual([]);
   });
 
-  it('and the topics are those of the folder chosen after the microphone was unplugged', async () => {
+  it('follow a folder that is chosen after the microphone was unplugged, and so do the topics', async () => {
     const t = await setup();
     t.workspace.files.set(TRANSCRIPT, doc(FILE));
     await t.model.scan();
@@ -1490,7 +1490,47 @@ describe('transcripts without a recording', () => {
     expect(others(model)).toEqual([OLD]);
   });
 
-  it('do not lose the news of a job that ends while the microphone cannot be read', async () => {
+  it('are what the buttons of a topic wait for after another folder was chosen', async () => {
+    const t = await setup();
+    t.workspace.files.set(TRANSCRIPT, doc(FILE));
+    await t.model.scan();
+    expect(t.model.hasTranscript(TRANSCRIPT)).toBe(true);
+    // The same name, but another conversation.
+    t.model.setWorkspace(new FakeDir({ [TRANSCRIPT]: doc('gone.wav') }));
+    expect(t.model.topics).toMatchObject([{ id: TRANSCRIPT }]);
+    expect(t.model.hasTranscript(TRANSCRIPT)).toBe(false);
+    await t.model.scan();
+    expect(t.model.hasTranscript(TRANSCRIPT)).toBe(true);
+    expect(others(t.model)).toEqual([TRANSCRIPT]);
+  });
+
+  it('can be gone while an unplugged microphone hides its record, and the recording still counts as transcribed', async () => {
+    let state: State | null = null;
+    let isGone = false;
+    const openStore = (): StateStore => ({
+      read: async () => {
+        if (isGone) throw new DOMException('gone', 'NotReadableError');
+        return structuredClone(state);
+      },
+      write: async (s) => void (state = structuredClone(s)),
+    });
+    const t = await setup({ openStore });
+    await start(t.model, MORNING);
+    await settled(t.model, MORNING);
+    t.workspace.files.clear();
+    await t.model.scan();
+    expect(t.status()[MORNING]).toBe('transcribed');
+    isGone = true;
+    unplug(t.model);
+    await t.model.scan();
+    expect(t.status()[MORNING]).toBe('transcribed');
+    // Another microphone does not inherit it.
+    t.model.setMic(fakeMic({ 'audio_261227_090000_orig.wav': wav('audio_261227_090000_orig.wav') }));
+    await t.model.scan();
+    expect(t.status()[MORNING]).toBe('pending');
+  });
+
+  it('include that of a job that ends while the microphone cannot be read, which still marks its recording', async () => {
     const t = await setup();
     await start(t.model, MORNING);
     await settled(t.model, MORNING);

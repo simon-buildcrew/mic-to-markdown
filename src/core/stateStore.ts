@@ -237,7 +237,7 @@ export interface MicFileInfo {
 /** A transcript in the folder, and what it covers. */
 export interface TranscriptFile extends ParsedTranscript {
   fileName: string;
-  /** As a failed write leaves it behind. */
+  /** Has no bytes. A failed write leaves such a file, and it is no transcript. */
   isEmpty: boolean;
 }
 

@@ -57,7 +57,7 @@ it('runs every step, copies the log without the key, and keeps the log for the n
   await button(test, 'Copy the log').click();
   await test.getByText('Copied.').waitFor();
   const copied = await test.evaluate(() => navigator.clipboard.readText());
-  for (const part of ['browser: Mozilla', 'showDirectoryPicker yes', 'folder "mic"', '19200044 bytes, modified', 'same size and time both times', '2 recordings, 0 left out', 'longest: audio_261221_090000_orig.wav, 1200 s', 'read part 1 in pieces of 4.2 MB: ok', 'compress 840 s of noise made in memory: ok', 'compress part 1 of 2 (840 s', 'compress part 2 of 2 (420 s', 'read it back: ok', 'same text', 'delete it: ok', '1 file chosen'])
+  for (const part of ['browser: Mozilla', 'showDirectoryPicker yes', 'folder "mic"', '19200044 bytes, modified', 'same size and time both times', '2 recordings, 0 left out', 'longest: audio_261221_090000_orig.wav, 1200 s', 'read part 2 of 2 in pieces of 4.2 MB: ok', 'compress 840 s of noise made in memory: ok', 'compress part 1 of 2 (840 s', 'compress part 2 of 2 (420 s', 'read it back: ok', 'same text', 'delete it: ok', '1 file chosen'])
     expect(copied).toContain(part);
   expect(copied).toMatch(/compress part 2 of 2 .*: ok, \d+ ms, MP3 of \d/);
   // The headless browser has no screen lock, and the app may be storing ffmpeg at the same time.
@@ -74,7 +74,8 @@ it('runs every step, copies the log without the key, and keeps the log for the n
   await context.close();
 });
 
-it('leaves a test file in a folder of the microphone, and only there', async () => {
+/** The device test with a microphone that has one recording. `init` runs in the page before anything else. */
+async function devicePage(init?: () => void) {
   const context = await browser.newContext({ viewport: { width: 390, height: 800 } });
   await context.addInitScript(fakes);
   // Picks the folder that the test names by its path.
@@ -88,6 +89,7 @@ it('leaves a test file in a folder of the microphone, and only there', async () 
       return dir;
     };
   });
+  if (init) await context.addInitScript(init);
   const page = await context.newPage();
   await page.goto(`${server.resolvedUrls!.local[0]!}device-test.html`);
   await record(page, [{ name: 'audio_261221_090000_orig.wav', seconds: 5 }]);
@@ -109,14 +111,31 @@ it('leaves a test file in a folder of the microphone, and only there', async () 
     return found;
   }, path);
 
+  return { context, page, write, press, filesIn };
+}
+
+/**
+ * Chrome on Android compares the addresses of the two folders that the user picked, and those differ even when one is
+ * inside the other.
+ */
+function likeAndroid() {
+  const { resolve } = FileSystemDirectoryHandle.prototype;
+  FileSystemDirectoryHandle.prototype.resolve = async function (other) {
+    const path = await resolve.call(this, other);
+    return path?.length ? null : path;
+  };
+}
+
+it('leaves a test file in a folder of the microphone, and only there', async () => {
+  const { context, page, write, press, filesIn } = await devicePage();
   // Which folders are on the microphone is known only after step 1.
   expect(await write().isDisabled()).toBe(true);
   await page.getByText(/Copy the recordings off the microphone first/).waitFor();
   await press('Open the microphone', 'mic');
 
-  expect(await press('Write to the microphone', 'phone/Transcripts')).toContain('not a folder inside the microphone of step 1, so nothing is written there');
+  expect(await press('Write to the microphone', 'phone/Transcripts')).toContain('not a folder of the microphone of step 1, so nothing is written there');
   expect(await filesIn('phone/Transcripts')).toEqual({});
-  expect(await press('Write to the microphone', 'mic')).toContain('not a folder inside the microphone of step 1, so nothing is written there');
+  expect(await press('Write to the microphone', 'mic')).toContain('not a folder of the microphone of step 1, so nothing is written there');
   expect(Object.keys(await filesIn('mic'))).toEqual(['audio_261221_090000_orig.wav']);
 
   await page.evaluate(async () => {
@@ -133,6 +152,7 @@ it('leaves a test file in a folder of the microphone, and only there', async () 
     const text = await press('Write to the microphone', 'mic/Transcripts');
     expect(text).toMatch(earlier);
     expect(text).toContain('same text');
+    expect(text).toContain('the file is on the microphone');
     expect(text).not.toMatch(/delete it|FAILED/);
     expect(await filesIn('mic/Transcripts')).toEqual({ 'mic-to-markdown-test.md': expect.stringContaining('by the device test') });
   }
@@ -142,5 +162,56 @@ it('leaves a test file in a folder of the microphone, and only there', async () 
   await page.reload();
   expect(await press('Write a test file', 'mic/Transcripts')).toContain('is there and not from this test; it stays as it is');
   expect(Object.keys(await filesIn('mic/Transcripts'))).toEqual(['mic-to-markdown-test.md']);
+  await context.close();
+});
+
+it('finds the folder on the microphone although Android does not say that it is there', async () => {
+  const { context, page, press, filesIn } = await devicePage(likeAndroid);
+  await press('Open the microphone', 'mic');
+  expect(await press('Write to the microphone', 'phone/Transcripts')).toContain('not a folder of the microphone of step 1, so nothing is written there');
+  expect(await filesIn('phone/Transcripts')).toEqual({});
+
+  await filesIn('mic/Transcripts');
+  expect(await press('Write to the microphone', 'mic/Transcripts')).toContain('the file is on the microphone');
+  expect(Object.keys(await filesIn('mic/Transcripts'))).toEqual(['mic-to-markdown-test.md']);
+
+  // A folder of the same name on the phone: an earlier file on the microphone must not pass for the new one.
+  const text = await press('Write to the microphone', 'phone/Transcripts');
+  expect(text).toContain('NOT on the microphone');
+  expect(text).not.toContain('the file is on the microphone');
+  expect(await page.getByRole('button', { name: 'Write to the microphone' }).isEnabled()).toBe(true);
+  await context.close();
+});
+
+it.each([
+  ['the microphone cannot be listed', 'mic', 'stopped'],
+  ['step 1 found no recordings', 'Documents', 'finished'],
+])('does not offer to write when %s', async (_, folder, end) => {
+  const { context, write, press } = await devicePage(() => {
+    const p = FileSystemDirectoryHandle.prototype as unknown as { name: string; entries(): unknown };
+    const { entries } = p;
+    p.entries = function () {
+      if (this.name === 'mic') throw new DOMException('A requested file or directory could not be read', 'NotReadableError');
+      return entries.call(this);
+    };
+  });
+  expect(await press('Open the microphone', folder)).toContain(`== ${end}`);
+  expect(await write().isDisabled()).toBe(true);
+  await context.close();
+});
+
+it('stops when the text read back is another one', async () => {
+  const { context, press } = await devicePage(() => {
+    const { getFile } = FileSystemFileHandle.prototype;
+    FileSystemFileHandle.prototype.getFile = async function () {
+      const file = await getFile.call(this);
+      return this.name.endsWith('.md') && file.size ? new File(['garbage'], file.name) : file;
+    };
+  });
+  await press('Open the microphone', 'mic');
+  const text = await press('Write to the microphone', 'mic/Transcripts');
+  expect(text).toMatch(/read it back: FAILED/);
+  expect(text).toContain('== stopped');
+  expect(text).not.toContain('record something');
   await context.close();
 });

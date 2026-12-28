@@ -92,7 +92,7 @@ for (const width of [380, 750]) {
       expect(await page.locator('.topics > .card').evaluateAll((cards) => cards.map((c) => parseFloat(getComputedStyle(c).borderLeftWidth)).filter((w) => !(w > 0)))).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     };
-    await page.getByText('The microphone is not connected').waitFor();
+    await page.getByText('No microphone has been read').waitFor();
     await check();
     await button(page, 'Choose recordings folder').tap();
     await page.getByRole('heading', { name: 'Topics' }).waitFor();
@@ -110,7 +110,7 @@ it('downloads the file under its name, unchanged', async () => {
 });
 
 // Chromium forgets a click after 5 seconds and then refuses to copy. The permission to write, which the headless browser
-// needs, does not change that. The one to read does, so the page gets it only after the copy.
+// needs, does not change that. The permission to read would, so it is granted after the copy.
 it('copies and shares a file that takes longer to read than a click counts', async () => {
   const page = await open({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-write'] });
   await slow(page, 6000);
@@ -131,4 +131,17 @@ it('copies and shares a file that takes longer to read than a click counts', asy
   await share.click();
   await expect.poll(shared).toEqual([{ name: AWAY.replace(/md$/, 'txt'), type: 'text/plain', text: FILES[AWAY] }]);
   expect(await page.getByText('Press Share again.').count()).toBe(0);
+});
+
+it('has the text of the latest press on the clipboard when an earlier file is still being read', async () => {
+  const page = await open({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-write'] });
+  const copy = (name: string) => buttonsOf(page, name).getByRole('button', { name: 'Copy' }).click();
+  await slow(page, 1500);
+  await copy(RECORDED);
+  await slow(page, 0);
+  await copy(AWAY);
+  await page.waitForTimeout(2000);
+  await context.grantPermissions(['clipboard-read']);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(FILES[AWAY]);
+  expect(await page.getByText('Copied.').count()).toBe(1);
 });

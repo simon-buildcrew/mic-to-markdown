@@ -1,6 +1,6 @@
 # Android, part 2: four ways out for a transcript
 
-Status: step A planned in detail and being built. Step B waits for the try on the microphone.
+Status: step A built. Step B waits for the try on the microphone.
 
 ## Goal
 
@@ -42,16 +42,21 @@ The app still saves every transcript into the chosen transcripts folder by itsel
    UTF-8.
 3. **Share sends `<name>.txt` with type `text/plain`.** The button is hidden where `navigator.canShare` is missing or
    refuses such a file. Closing the share menu (`AbortError`) counts as nothing happened. When the 5 seconds have
-   passed (`NotAllowedError`), the card says "Press Share again", and the second press shares the bytes already read.
+   passed (`NotAllowedError`), the card says "Press Share again", and the second press shares the bytes already
+   read. They are kept for a minute at most, and not after the folder was read again.
 4. **Copy calls the clipboard at once** with a `ClipboardItem` that holds a promise of the text, so that a slow read does not use up
-   the click.
+   the click. A slow read that ends after a later press on Copy does not replace that text. A byte order mark is
+   left out.
 5. **The transcripts of the folder without a recording on the microphone are listed too**, under the topics, with their
    title and these three buttons. They also show when no microphone is connected: on a phone the microphone is usually
    unplugged by the time the transcript is needed.
 6. After a press the card says what happened: "Copied.", "Downloaded.", or the error. After sharing it says nothing.
 7. **The try on the device test page** is a fifth step:
    - it opens a folder picker of its own, in which the user creates or chooses `Transcripts` on the microphone;
-   - it refuses a folder that has recordings in it, and one that is not inside the microphone opened in step 1;
+   - it needs a microphone with recordings from step 1;
+   - it refuses a folder that has recordings in it, and one that is not on that microphone. Chrome on Android cannot
+     say whether one picked folder is inside another, so there the names are compared, and after writing the file is
+     looked for on the microphone;
    - it writes `mic-to-markdown-test.md`, reads it back and leaves it there, so that the user can check whether the
      microphone still records with it;
    - the page asks the user before the press to copy the recordings off the microphone first.
@@ -59,7 +64,8 @@ The app still saves every transcript into the chosen transcripts folder by itsel
 ### Changes
 
 - `src/app/browser.ts`: clipboard, share and download as functions that a test can replace.
-- `src/app/model.ts`: the bytes of a transcript by file name; the transcripts without a recording.
+- `src/app/ways-out.ts` (new): what the three buttons do and what the card says afterwards.
+- `src/app/model.ts`: the transcripts without a recording.
 - `src/app/topic-list.ts`: the buttons and their result. `unsavedView` uses the same download function and keeps
   `markDownloaded`.
 - `src/app/mic-app.ts`: the list of decision 5.
