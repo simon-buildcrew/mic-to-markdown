@@ -36,7 +36,7 @@ Each transcript in the folder has buttons that pass on its file as it is at that
 - "Share" opens the system's share menu, for reading the transcript in another app. It sends a `.txt` file, because Chrome does not share `.md`, and the app does not recognise that file as a transcript. The button is there only where the browser can share files.
 - "Download" saves a copy as a `.md` file, for example to bring it into the transcripts folder of another computer. Keep its name: only files whose names end in `_transkript.md` count, so not one that the browser renamed to `..._transkript (1).md`.
 
-"Transcripts without a recording" lists the files whose recordings are not on the microphone. While no microphone is connected, these are all transcripts.
+"Transcripts without a recording" lists the files whose recordings are not on the microphone, or are in a newer transcript. While no microphone is connected, these are all transcripts.
 
 Whether the app works on a phone is not known yet. The [device test](https://simon-buildcrew.github.io/mic-to-markdown/device-test.html) tries it there step by step, sends nothing, and gives a log to copy. Its last step is the only place that writes to the microphone: a small test file, into a folder that you choose. Copy the recordings off the microphone before you press it.
 

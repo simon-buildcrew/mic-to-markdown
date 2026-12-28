@@ -261,14 +261,14 @@ export function topicList(s: Screen): TemplateResult | typeof nothing {
   `;
 }
 
-/** The transcripts of the folder that no topic shows, because their recordings are not on the microphone. */
+/** The transcripts of the folder that no topic shows. */
 export function otherTranscripts(s: Screen): TemplateResult | typeof nothing {
   const { otherTranscripts: files, scanned } = s.model;
   if (files.length === 0) return nothing;
   return html`
     <section aria-labelledby="others">
       <h2 id="others">Transcripts without a recording</h2>
-      <p class="hint">${scanned ? 'Their recordings are not on the microphone.' : 'The microphone is not connected, so all files of the transcripts folder are here.'}</p>
+      <p class="hint">${scanned ? 'Their recordings are not on the microphone, or are in a newer transcript.' : 'The microphone is not connected, so all files of the transcripts folder are here.'}</p>
       <ul class="topics">
         ${repeat(files, (f) => f.fileName, ({ fileName, title }) => html`<li class="card">
           <h3>${title ?? fileName}</h3>
@@ -283,7 +283,7 @@ export function otherTranscripts(s: Screen): TemplateResult | typeof nothing {
 export const topicStyles = css`
   .topics { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 12px; margin-top: 12px; align-items: start; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
-  .topics > .card { border-left: 5px solid var(--c); display: grid; gap: 8px; min-width: 0; }
+  .topics > .card { border-left: 5px solid var(--c, var(--line)); display: grid; gap: 8px; min-width: 0; }
   .topics > .is-open { border-style: dashed; border-left-style: solid; }
   .head { display: flex; align-items: center; gap: 6px 10px; }
   .head .what { flex: 1; min-width: 0; }

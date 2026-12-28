@@ -88,13 +88,15 @@ for (const width of [380, 750]) {
           expect(box.x).toBeGreaterThanOrEqual(0);
           expect(box.x + box.width).toBeLessThanOrEqual(width);
         }
+      // A card without the colour of a topic has a border on every side too.
+      expect(await page.locator('.topics > .card').evaluateAll((cards) => cards.map((c) => parseFloat(getComputedStyle(c).borderLeftWidth)).filter((w) => !(w > 0)))).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     };
     await page.getByText('The microphone is not connected').waitFor();
     await check();
     await button(page, 'Choose recordings folder').tap();
     await page.getByRole('heading', { name: 'Topics' }).waitFor();
-    await page.getByText('Their recordings are not on the microphone.').waitFor();
+    await page.getByText(/^Their recordings are not on the microphone/).waitFor();
     await check();
   });
 }
