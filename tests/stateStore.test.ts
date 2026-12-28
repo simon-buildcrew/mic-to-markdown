@@ -248,11 +248,62 @@ describe('reconcileFromTranscripts with topic files', () => {
     expect(out['a.wav']).toEqual(done(FILE));
   });
 
+  describe('with another transcript that lists the same file name', () => {
+    // The microphone's clock was not set, so an old and a new recording have the same file name.
+    const NAME = 'audio_000101_000300.wav';
+    const [OLD, NEW] = ['old_transkript.md', 'new_transkript.md'];
+    const reused = async (transcripts: Record<string, string>) => {
+      const session = (outputFile: string, transcribedAt: string) => ({ startedAt: transcribedAt, sourceFiles: [NAME], outputFile, transcribedAt });
+      const state: State = {
+        ...clone(EXAMPLE),
+        files: { [NAME]: done(NEW) },
+        sessions: { old: session(OLD, '2026-12-20T10:00:00.000Z'), new: session(NEW, '2026-12-22T10:00:00.000Z') },
+      };
+      return reconcileFromTranscripts(await readTranscripts(new FakeDir(transcripts)), state).files[NAME];
+    };
+    const old = topic(recording(0, [NAME]));
+
+    it('keeps the status when its own transcript was moved, since the other one is of an earlier recording', async () => {
+      expect(await reused({ [OLD]: old })).toEqual(done(NEW));
+    });
+
+    it('takes the status back when its section was deleted, although the earlier transcript has the name', async () => {
+      expect(await reused({ [OLD]: old, [NEW]: topic(recording(10, ['x.wav'])) })).toMatchObject({ status: 'pending', outputFile: null });
+    });
+
+    it('still follows a renamed transcript beside the earlier one', async () => {
+      expect(await reused({ [OLD]: old, 'renamed_transkript.md': old })).toEqual(done('renamed_transkript.md'));
+    });
+  });
+
   it('puts the note of an earlier transcript on all its files, and keeps their status', async () => {
     const old = '---\nmodel: m\nsource_files:\n  - a.wav\n  - b.wav\n---\n\n> Note [00:14:00]: missing\n';
     const out = await run({ 'a.wav': pending, 'b.wav': done('old_transkript.md') }, { 'old_transkript.md': old });
     expect(out['a.wav']).toMatchObject({ status: 'transcribed', errorMessage: expect.stringMatching(/coverage notes/) });
     expect(out['b.wav']).toEqual(done('old_transkript.md'));
+  });
+});
+
+describe('readTranscripts', () => {
+  /** A folder in which some files cannot be opened. */
+  const folder = (errors: Record<string, DOMException>) => {
+    const dir = new FakeDir({ 'a_transkript.md': '', 'b_transkript.md': '', 'c_transkript.md': '' });
+    const open = dir.getFileHandle.bind(dir);
+    dir.getFileHandle = async (name, opts) => {
+      if (errors[name]) throw errors[name];
+      return open(name, opts);
+    };
+    return dir;
+  };
+
+  it('names every file that cannot be read', async () => {
+    const dir = folder({ 'a_transkript.md': new DOMException('no access', 'NotAllowedError'), 'c_transkript.md': new DOMException('a folder', 'TypeMismatchError') });
+    await expect(readTranscripts(dir)).rejects.toThrow('a_transkript.md (no access), c_transkript.md (a folder)');
+  });
+
+  it('skips a file that was deleted while the folder was listed', async () => {
+    const found = await readTranscripts(folder({ 'b_transkript.md': new DOMException('gone', 'NotFoundError') }));
+    expect(found.map((t) => t.fileName)).toEqual(['a_transkript.md', 'c_transkript.md']);
   });
 });
 

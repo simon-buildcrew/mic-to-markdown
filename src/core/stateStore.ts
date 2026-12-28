@@ -8,6 +8,7 @@
 //
 // The app opens the mic read-only everywhere, so it always uses fallbackStore; nothing uses micFolderStore yet.
 
+import { errorText } from './errorText';
 import { isNotFound, type DirHandle } from './fs';
 import { idbRequest } from './idb';
 import { parseTranscript, type ParsedTranscript } from './markdown';
@@ -238,13 +239,23 @@ export interface TranscriptFile extends ParsedTranscript {
   fileName: string;
 }
 
-/** Reads the transcripts folder. Only `*_transkript.md` files count. */
+/**
+ * Reads the transcripts folder. Only `*_transkript.md` files count. One that cannot be read fails the whole read,
+ * because what it covers would then count as not transcribed; the error names it.
+ */
 export async function readTranscripts(workspace: DirHandle): Promise<TranscriptFile[]> {
   const found: TranscriptFile[] = [];
+  const unreadable: string[] = [];
   for await (const fileName of workspace.keys()) {
     if (!fileName.endsWith('_transkript.md')) continue;
-    found.push({ fileName, ...parseTranscript(await (await (await workspace.getFileHandle(fileName)).getFile()).text()) });
+    try {
+      found.push({ fileName, ...parseTranscript(await (await (await workspace.getFileHandle(fileName)).getFile()).text()) });
+    } catch (e) {
+      // Deleted since the folder was listed.
+      if (!isNotFound(e)) unreadable.push(`${fileName} (${errorText(e)})`);
+    }
   }
+  if (unreadable.length) throw new Error(unreadable.join(', '));
   return found;
 }
 
@@ -257,10 +268,17 @@ export async function readTranscripts(workspace: DirHandle): Promise<TranscriptF
  *   when that device could not write the mic's state file;
  * - a transcript written just before a crash, when the state write after it never happened.
  *
- * And it takes a status back when the record names a transcript in the folder that no longer covers the recording,
- * as after its section was deleted, and no other transcript does: otherwise the cleanup would delete a recording whose words are in no file. A
- * record whose transcript is not in the folder follows another one that covers the recording, as after the file was
- * renamed. Without one it stays, because the user may have moved the file.
+ * A record that is transcribed already names its transcript:
+ * - It is in the folder and covers the recording: the record stays.
+ * - It is in the folder and no longer covers the recording, as after its section was deleted: the status is taken
+ *   back.
+ * - It is not in the folder: the record stays, because the user may have moved the file.
+ *
+ * In the last two cases a transcript that covers the recording and that the state has no session of takes its place:
+ * the file was renamed. One that the state knows does not. The microphone uses file names again while its clock is not
+ * set, so a known file can hold an earlier recording of the same name.
+ *
+ * Taking a status back matters because the cleanup would otherwise delete a recording whose words are in no file.
  *
  * A covered file without a record gets one when `micFiles` names it. Where the transcript notes missing words, the
  * record gets a note too, so the cleanup asks before deleting the recording.
@@ -272,7 +290,9 @@ export function reconcileFromTranscripts(transcripts: TranscriptFile[], state: S
   for (const transcript of transcripts) {
     for (const { name, hasNotes } of transcript.sources) covers.set(name, [...(covers.get(name) ?? []), { transcript, hasNotes }]);
   }
+  const known = new Set(Object.values(state.sessions).map((s) => s.outputFile));
   const files = { ...state.files };
+  const takenBack = new Set<string>();
   const mark = (rec: MicFileInfo, covering: Cover[]): FileRecord => {
     // Of several transcripts, one that has all the words.
     const { transcript: t, hasNotes } = covering.find((c) => !c.hasNotes) ?? covering[0]!;
@@ -282,15 +302,18 @@ export function reconcileFromTranscripts(transcripts: TranscriptFile[], state: S
 
   for (const [name, rec] of Object.entries(files)) {
     if (rec.status !== 'transcribed' || !rec.outputFile) continue;
-    const covering = covers.get(name);
-    if (covering?.some((c) => c.transcript.fileName === rec.outputFile)) continue;
-    // The transcript was renamed, or another one covers the recording as well.
-    if (covering) files[name] = mark(rec, covering);
-    else if (inFolder.has(rec.outputFile)) files[name] = { ...rec, status: 'pending', sessionId: null, transcribedAt: null, outputFile: null, model: null, errorMessage: null };
+    const covering = covers.get(name) ?? [];
+    if (covering.some((c) => c.transcript.fileName === rec.outputFile)) continue;
+    const renamed = covering.filter((c) => !known.has(c.transcript.fileName));
+    if (renamed.length) files[name] = mark(rec, renamed);
+    else if (inFolder.has(rec.outputFile)) {
+      files[name] = { ...rec, status: 'pending', sessionId: null, transcribedAt: null, outputFile: null, model: null, errorMessage: null };
+      takenBack.add(name);
+    }
   }
   for (const [name, covering] of covers) {
     const rec = files[name] ?? micFiles[name];
-    if (rec && files[name]?.status !== 'transcribed') files[name] = mark(rec, covering);
+    if (rec && files[name]?.status !== 'transcribed' && !takenBack.has(name)) files[name] = mark(rec, covering);
   }
   return { ...state, files };
 }
