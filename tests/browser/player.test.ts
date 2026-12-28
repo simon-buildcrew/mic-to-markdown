@@ -1,0 +1,92 @@
+// Playback in Chromium with real Web Audio. The test listens at the end of the audio graph.
+
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { userEvent } from 'vitest/browser';
+import { Player } from '../../src/app/player';
+import type { RecordingInput } from '../../src/core/pipeline';
+import { buildWavHeader, parseWavHeader } from '../../src/core/wavHeader';
+
+/** A tone in 32-bit float, as the microphone writes it, at this level. */
+function tone(name: string, seconds: number, level: number, hz = 440): RecordingInput {
+  const samples = new Float32Array(48000 * seconds).map((_, i) => level * Math.sin((2 * Math.PI * hz * i) / 48000));
+  const header = buildWavHeader({ audioFormat: 3, sampleRate: 48000, numChannels: 1, bitsPerSample: 32, blockAlign: 4 }, samples.byteLength);
+  const blob = new File([header, samples.buffer], name);
+  return { files: [{ name, blob, header: parseWavHeader(header.buffer, blob.size), startedAtMs: 0 }] };
+}
+
+let ear: AnalyserNode | undefined;
+let player: Player;
+
+beforeEach(async () => {
+  // Without a click on the page the browser plays nothing.
+  await userEvent.click(document.body);
+  const real = Object.getOwnPropertyDescriptor(BaseAudioContext.prototype, 'destination')!.get!;
+  vi.spyOn(BaseAudioContext.prototype, 'destination', 'get').mockImplementation(function (this: AudioContext) {
+    if (!ear) (ear = this.createAnalyser()).connect(real.call(this) as AudioNode);
+    return ear as unknown as AudioDestinationNode;
+  });
+  player = new Player();
+});
+
+afterEach(() => {
+  player.stop();
+  ear = undefined;
+  vi.restoreAllMocks();
+});
+
+/** The loudest sample of the moment. */
+function heard(): number {
+  if (!ear) return 0;
+  const now = new Float32Array(ear.fftSize);
+  ear.getFloatTimeDomainData(now);
+  return now.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+}
+
+it('plays a very quiet 32-bit float recording audibly, and falls silent when it is stopped', async () => {
+  await player.press('a', tone('a.wav', 25, 0.0005));
+  expect(player.playing).toEqual({ key: 'a', fromSec: 0, toSec: 10 });
+  await vi.waitFor(() => expect(heard()).toBeGreaterThan(0.1));
+  expect(heard()).toBeLessThanOrEqual(0.61);
+  player.stop();
+  expect(player.playing).toBeUndefined();
+  await vi.waitFor(() => expect(heard()).toBe(0));
+});
+
+it('plays the next ten seconds with each press, and starts over after the last', async () => {
+  const a = tone('a.wav', 25, 0.1);
+  const played = [];
+  for (let i = 0; i < 4; i++) {
+    await player.press('a', a);
+    played.push([player.playing!.fromSec, player.playing!.toSec]);
+  }
+  expect(played).toEqual([[0, 10], [10, 20], [20, 25], [0, 10]]);
+});
+
+it('stops one recording for another, and starts the first one again from its beginning', async () => {
+  const a = tone('a.wav', 25, 0.1);
+  await player.press('a', a);
+  await player.press('b', tone('b.wav', 1, 0.1));
+  expect(player.playing).toEqual({ key: 'b', fromSec: 0, toSec: 1 });
+  await vi.waitFor(() => expect(player.playing).toBeUndefined(), { timeout: 4000 });
+  await player.press('a', a);
+  expect(player.playing).toEqual({ key: 'a', fromSec: 0, toSec: 10 });
+});
+
+it('plays only the last of two recordings that are pressed at once', async () => {
+  await Promise.all([player.press('a', tone('a.wav', 25, 0.1)), player.press('b', tone('b.wav', 25, 0.1))]);
+  expect(player.playing).toMatchObject({ key: 'b' });
+});
+
+it('says that the microphone is gone when the recording cannot be read', async () => {
+  const a = tone('a.wav', 5, 0.1);
+  const root = await navigator.storage.getDirectory();
+  const handle = await root.getFileHandle('gone.wav', { create: true });
+  const w = await handle.createWritable();
+  await w.write(a.files[0]!.blob);
+  await w.close();
+  a.files[0]!.blob = await handle.getFile();
+  await root.removeEntry('gone.wav');
+  await player.press('a', a);
+  expect(player.playing).toBeUndefined();
+  expect(player.error).toEqual({ key: 'a', text: expect.stringMatching(/no longer reachable/) });
+});

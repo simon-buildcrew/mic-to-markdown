@@ -30,6 +30,16 @@ export interface RecordingInput {
   files: { name: string; blob: Blob; header: WavHeader; startedAtMs: number }[];
 }
 
+/** The audio of a recording's files, for `planChunks`. */
+export const segmentsOf = ({ files }: RecordingInput): Segment[] =>
+  files.map((f) => ({
+    name: f.name,
+    format: f.header,
+    dataOffset: f.header.dataOffset,
+    dataSize: f.header.dataSize,
+    wallStartSec: (f.startedAtMs - files[0]!.startedAtMs) / 1000,
+  }));
+
 export interface PipelineDeps {
   encode(wav: Blob, signal?: AbortSignal): Promise<Uint8Array>;
   /**
@@ -408,15 +418,8 @@ export async function transcribeRecording(r: RecordingInput, settings: Settings,
   const first = r.files[0];
   if (!first) throw new Error('a recording without files');
 
-  const segments: Segment[] = r.files.map((f) => ({
-    name: f.name,
-    format: f.header,
-    dataOffset: f.header.dataOffset,
-    dataSize: f.header.dataSize,
-    wallStartSec: (f.startedAtMs - first.startedAtMs) / 1000,
-  }));
   const blobs = new Map(r.files.map((f) => [f.name, f.blob]));
-  const chunks = planChunks(segments, settings.chunkDurationSec, settings.chunkOverlapSec);
+  const chunks = planChunks(segmentsOf(r), settings.chunkDurationSec, settings.chunkOverlapSec);
 
   const parts: Part[] = [];
   for (const [i, chunk] of chunks.entries()) {
