@@ -41,6 +41,12 @@ async function timePieces(blob: Blob): Promise<number[]> {
   return times.sort((a, b) => a - b);
 }
 
+/** Whether a folder or one inside it has a WAV file. */
+async function hasWav(dir: ScanDir): Promise<boolean> {
+  for await (const [name, entry] of dir.entries()) if (entry.kind === 'directory' ? await hasWav(entry) : /\.wav$/i.test(name)) return true;
+  return false;
+}
+
 /** Chosen files in the shape of a folder. */
 const asFolder = (files: File[]): ScanDir => ({
   kind: 'directory',
@@ -196,7 +202,7 @@ class DeviceTest extends LitElement {
     return response.blob();
   }
 
-  /** Whether a folder is the microphone, or can be: nothing may be written there. */
+  /** Whether a folder is the microphone, or can be: "Write a test file" writes nothing there. */
   private async hasRecordings(dir: FileSystemDirectoryHandle): Promise<boolean> {
     if (this.microphone && ((await this.microphone.resolve(dir)) || (await dir.resolve(this.microphone)))) return true;
     for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) if (/\.wav$/i.test(name)) return true;
@@ -208,20 +214,41 @@ class DeviceTest extends LitElement {
       const { log } = this;
       const dir = await log.step('folder picker', () => window.showDirectoryPicker({ id: 'test-target', mode: 'readwrite' }), (d) => `folder "${d.name}"`);
       if (await log.step('look for recordings', () => this.hasRecordings(dir), String)) return log.add('this folder has recordings, so nothing is written there; choose another one');
-      const read = () => dir.getFileHandle(TEST_FILE).then(async (h) => (await h.getFile()).text()).catch((e: unknown) => {
-        if (isNotFound(e)) return undefined;
-        throw e;
-      });
-      const existing = await log.step(`look for an earlier ${TEST_FILE}`, read, (text) => (text === undefined ? 'none' : `${text.length} characters`));
-      // An empty one is what an earlier try left that could not write.
-      if (existing !== undefined && existing !== '' && existing !== TEST_TEXT) return log.add(`${TEST_FILE} is there and not from this test; it stays as it is`);
-      const file = await log.step('create the file', () => dir.getFileHandle(TEST_FILE, { create: true }));
-      const writable = await log.step('open it for writing', () => file.createWritable());
-      await log.step('write', () => writable.write(TEST_TEXT));
-      await log.step('close', () => writable.close());
-      await log.step('read it back', async () => (await file.getFile()).text(), (text) => (text === TEST_TEXT ? 'same text' : `DIFFERENT text of ${text.length} characters`));
-      await log.step('delete it', () => dir.removeEntry(TEST_FILE));
+      if (await this.writeTestFile(dir)) await log.step('delete it', () => dir.removeEntry(TEST_FILE));
     });
+
+  private writeToMicrophone = () =>
+    this.run('Write to the microphone', async () => {
+      const { log } = this;
+      const microphone = this.microphone!;
+      const dir = await log.step('folder picker', () => window.showDirectoryPicker({ id: 'test-microphone', mode: 'readwrite', startIn: microphone }), (d) => `folder "${d.name}"`);
+      // Empty for the microphone itself, null for a folder elsewhere.
+      const path = await log.step('look where it is', () => microphone.resolve(dir), (p) => (p ? [microphone.name, ...p].join('/') : 'not on the microphone'));
+      if (!path?.length) return log.add('this is not a folder inside the microphone of step 1, so nothing is written there; choose another one');
+      if (await log.step('look for recordings', () => hasWav(dir as unknown as ScanDir), String)) return log.add('this folder has recordings, so nothing is written there; choose another one');
+      if (await this.writeTestFile(dir)) log.add(`${TEST_FILE} stays there; eject the microphone, record something, and open it again with step 1`);
+    });
+
+  /** Writes the test file and reads it back. False when a file of that name is there that is not from this test. */
+  private async writeTestFile(dir: FileSystemDirectoryHandle): Promise<boolean> {
+    const { log } = this;
+    const read = () => dir.getFileHandle(TEST_FILE).then(async (h) => (await h.getFile()).text()).catch((e: unknown) => {
+      if (isNotFound(e)) return undefined;
+      throw e;
+    });
+    const existing = await log.step(`look for an earlier ${TEST_FILE}`, read, (text) => (text === undefined ? 'none' : `${text.length} characters`));
+    // An empty one is what an earlier try left that could not write.
+    if (existing !== undefined && existing !== '' && existing !== TEST_TEXT) {
+      log.add(`${TEST_FILE} is there and not from this test; it stays as it is`);
+      return false;
+    }
+    const file = await log.step('create the file', () => dir.getFileHandle(TEST_FILE, { create: true }));
+    const writable = await log.step('open it for writing', () => file.createWritable());
+    await log.step('write', () => writable.write(TEST_TEXT));
+    await log.step('close', () => writable.close());
+    await log.step('read it back', async () => (await file.getFile()).text(), (text) => (text === TEST_TEXT ? 'same text' : `DIFFERENT text of ${text.length} characters`));
+    return true;
+  }
 
   private copy = async () => {
     this.copied = await navigator.clipboard.writeText(this.log.text).then(
@@ -242,7 +269,7 @@ class DeviceTest extends LitElement {
     return html`
       <main>
         <h1>Device test</h1>
-        <p>Tries whether Mic-to-Markdown can work on this device. Nothing is sent anywhere, and the recordings are only read. Press the buttons from top to bottom, then copy the log.</p>
+        <p>Tries whether Mic-to-Markdown can work on this device. Nothing is sent anywhere, and the recordings are only read. Press the buttons from top to bottom, then copy the log. Step 5 is a separate try; read it first.</p>
         <ol>
           <li>
             <h2>1. Open the microphone</h2>
@@ -263,6 +290,12 @@ class DeviceTest extends LitElement {
             <h2>4. Write a test file</h2>
             <p class="hint">Choose a folder on this device, not on the microphone, where the transcripts could go. The file is deleted at once.</p>
             <button ?disabled=${busy || !hasPicker} @click=${this.write}>Write a test file</button>
+          </li>
+          <li>
+            <h2>5. Write to the microphone</h2>
+            <p class="warning">Copy the recordings off the microphone first. Nobody has tried yet whether it still records and plays after something else has written to it.</p>
+            <p class="hint">${this.microphone ? 'Create a folder “Transcripts” on the microphone, or choose the one that is there. A small file is written into it and stays. Then eject the microphone, record something, and check with step 1 that the old and the new recordings are there.' : 'Needs the microphone from step 1.'}</p>
+            <button ?disabled=${busy || !this.microphone} @click=${this.writeToMicrophone}>Write to the microphone</button>
           </li>
         </ol>
         <section aria-labelledby="log">
