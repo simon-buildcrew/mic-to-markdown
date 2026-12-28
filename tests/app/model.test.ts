@@ -1227,3 +1227,13 @@ it('does not offer a recording as untranscribed between writing its transcript a
   await done(t.model, MORNING);
   expect(seen).not.toContainEqual(['done', 'pending']);
 });
+
+it('shows a topic without a gap while it goes from a draft to its file', async () => {
+  const t = await setup();
+  const id = t.model.assign([keyOf(t.model, MORNING), keyOf(t.model, NOON)])!;
+  const seen = new Set<string>();
+  t.model.addEventListener('change', () => seen.add(t.model.topics.map((x) => x.kind).join()));
+  await t.model.transcribe(id);
+  await done(t.model, MORNING);
+  expect([...seen]).toEqual(['draft', 'transcript']);
+});

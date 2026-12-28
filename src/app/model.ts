@@ -388,7 +388,8 @@ export class AppModel extends EventTarget {
     }
   }
 
-  private setHistory(history: History) {
+  /** `quiet`: the caller reports the change, together with others. */
+  private setHistory(history: History, quiet = false) {
     if (history === this.history) return;
     const { drafts } = history;
     const store = drafts !== this.history.drafts && !this.draftsUnreadable;
@@ -407,7 +408,7 @@ export class AppModel extends EventTarget {
           this.changed();
         });
     }
-    this.changed();
+    if (!quiet) this.changed();
   }
 
   private change(drafts: Draft[]) {
@@ -695,7 +696,8 @@ export class AppModel extends EventTarget {
     const keys = keysOf(t);
     const files = new Set(t.recordings.flatMap((r) => r.files.map(fileKey)));
     for (const [key, u] of this.unsaved) if (u.transcript.recordings.every((r) => r.files.every((f) => files.has(fileKey(f))))) this.unsaved.delete(key);
-    if (draft !== undefined) this.setHistory(written(this.history, draft, keys, fileName));
+    // Not reported before the statuses are read: the topic would be neither a draft nor a transcript in between.
+    if (draft !== undefined) this.setHistory(written(this.history, draft, keys, fileName), true);
     const followed = store === this.store ? this.views.filter((v) => v.outputFile === fileName).flatMap((v) => v.session.files.map((f) => f.name)) : [];
     await recordTranscript(t, file, SETTINGS, store, this.deps.now(), followed).catch((e: unknown) =>
       this.recordErrors.push(`${fileName} was written, but its status could not be recorded: ${errorText(e)}`),
