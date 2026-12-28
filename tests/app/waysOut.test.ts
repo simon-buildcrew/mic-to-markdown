@@ -86,9 +86,10 @@ it('says that the browser refused to copy', async () => {
   expect(t.said()).toEqual({ text: expect.stringMatching(/^The browser refused to copy/), isError: true });
 });
 
-it('says nothing when the share menu is closed', async () => {
+// `InvalidStateError`: the menu of an earlier press is still open.
+it.each(['AbortError', 'InvalidStateError'])('says nothing when the share menu is closed or already open: %s', async (name) => {
   const t = setup();
-  t.actions.share.mockRejectedValueOnce(refused('AbortError'));
+  t.actions.share.mockRejectedValueOnce(refused(name));
   await t.out.share(NAME);
   expect(t.said()).toBeUndefined();
 });

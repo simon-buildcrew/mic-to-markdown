@@ -1405,6 +1405,85 @@ describe('transcripts without a recording', () => {
     expect(model.statusErrors).toEqual([]);
   });
 
+  /** A folder that is listed only when `release` is called. */
+  function slowFolder(files: Record<string, string>) {
+    const dir = new FakeDir(files);
+    let release = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const { keys } = dir;
+    dir.keys = async function* () {
+      await held;
+      yield* keys.call(dir);
+    };
+    return { dir, release };
+  }
+  const unplug = (m: AppModel) =>
+    vi.spyOn(m.mic!, 'entries').mockImplementation(() => {
+      throw new DOMException('gone', 'NotFoundError');
+    });
+
+  it('are not those of an earlier folder whose list arrives late', async () => {
+    const { dir, release } = slowFolder({ [OLD]: doc('gone.wav') });
+    const model = alone(dir);
+    const late = model.scan();
+    model.setWorkspace(new FakeDir({ [TRANSCRIPT]: doc(FILE) }));
+    await model.scan();
+    release();
+    await late;
+    expect(others(model)).toEqual([TRANSCRIPT]);
+  });
+
+  it('are not those of an earlier folder that a saved transcript is still reading, with the microphone gone', async () => {
+    const t = await setup();
+    t.workspace.writable = false;
+    await start(t.model, MORNING);
+    await settled(t.model, MORNING);
+    t.workspace.writable = true;
+    const { dir, release } = slowFolder({});
+    t.workspace.keys = dir.keys;
+    const saved = t.model.saveAgain([...t.model.unsaved.keys()][0]!);
+    await vi.waitFor(() => expect(t.workspace.files.size).toBe(1));
+    unplug(t.model);
+    t.model.setWorkspace(new FakeDir({ [OLD]: doc('gone.wav') }));
+    await t.model.scan();
+    release();
+    await saved;
+    expect(others(t.model)).toEqual([OLD]);
+  });
+
+  it('do not appear without the microphone when it was chosen during their reading', async () => {
+    const { dir, release } = slowFolder({ [TRANSCRIPT]: doc(FILE) });
+    const model = alone(dir);
+    const late = model.scan();
+    model.setMic(fakeMic({ [FILE]: wav(FILE) }));
+    release();
+    await late;
+    expect(others(model)).toEqual([]);
+  });
+
+  it('go at once with their folder, and when another microphone is chosen', async () => {
+    const model = alone(new FakeDir({ [OLD]: doc('gone.wav') }));
+    await model.scan();
+    model.setMic(fakeMic({}));
+    expect(others(model)).toEqual([]);
+    await model.scan();
+    expect(others(model)).toEqual([OLD]);
+    model.setWorkspace(new FakeDir());
+    expect(others(model)).toEqual([]);
+  });
+
+  it('and the topics are those of the folder chosen after the microphone was unplugged', async () => {
+    const t = await setup();
+    t.workspace.files.set(TRANSCRIPT, doc(FILE));
+    await t.model.scan();
+    unplug(t.model);
+    t.model.setWorkspace(new FakeDir({ [OLD]: doc('gone.wav'), 'new_transkript.md': doc('audio_261227_120000_orig.wav') }));
+    await t.model.scan();
+    expect(t.model.topics).toMatchObject([{ id: 'new_transkript.md' }]);
+    expect(others(t.model)).toEqual([OLD]);
+    expect(t.status()).toEqual({ [MORNING]: 'pending', [NOON]: 'transcribed' });
+  });
+
   it('do not include the empty file that a failed write leaves behind', async () => {
     const model = alone(new FakeDir({ [TRANSCRIPT]: '', [OLD]: doc('gone.wav') }));
     await model.scan();

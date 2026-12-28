@@ -134,9 +134,13 @@ it('leaves a test file in a folder of the microphone, and only there', async () 
     expect(text).toMatch(earlier);
     expect(text).toContain('same text');
     expect(text).not.toMatch(/delete it|FAILED/);
-    expect(await filesIn('mic/Transcripts')).toEqual({ 'mic-to-markdown-test.md': expect.stringContaining('Written by the device test') });
+    expect(await filesIn('mic/Transcripts')).toEqual({ 'mic-to-markdown-test.md': expect.stringContaining('by the device test') });
   }
   const asked = await page.evaluate(() => (window as unknown as { asked: { mode: string; startIn?: { name: string } }[] }).asked.map((o) => [o.mode, o.startIn?.name]));
   expect(asked.at(-1)).toEqual(['readwrite', 'mic']);
+  // Without step 1 the page does not know the folder as one of the microphone. Step 4 still leaves the file there.
+  await page.reload();
+  expect(await press('Write a test file', 'mic/Transcripts')).toContain('is there and not from this test; it stays as it is');
+  expect(Object.keys(await filesIn('mic/Transcripts'))).toEqual(['mic-to-markdown-test.md']);
   await context.close();
 });

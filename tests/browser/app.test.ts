@@ -3,6 +3,7 @@
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { browserFileActions } from '../../src/app/browser';
 import '../../src/app/mic-app';
 import { idbRequest } from '../../src/core/idb';
 import { buildWavHeader } from '../../src/core/wavHeader';
@@ -540,4 +541,18 @@ it('names a transcripts folder that cannot be read when there is no microphone',
   open();
   await button('Choose transcripts folder').click();
   await expect.element(page.getByText(/The transcripts folder could not be read/)).toBeVisible();
+});
+
+it('leaves no error unhandled when the clipboard gives up before the text fails', async () => {
+  vi.spyOn(navigator.clipboard, 'write').mockRejectedValue(new DOMException('refused', 'NotAllowedError'));
+  const unhandled: unknown[] = [];
+  const onUnhandled = (e: PromiseRejectionEvent) => {
+    e.preventDefault();
+    unhandled.push(e.reason);
+  };
+  window.addEventListener('unhandledrejection', onUnhandled);
+  await expect(browserFileActions().copy(Promise.reject(new Error('the file is gone')))).rejects.toThrow('refused');
+  await new Promise((r) => setTimeout(r, 100));
+  window.removeEventListener('unhandledrejection', onUnhandled);
+  expect(unhandled).toEqual([]);
 });

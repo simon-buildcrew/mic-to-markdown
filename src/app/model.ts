@@ -172,7 +172,7 @@ export class AppModel extends EventTarget {
   /** Written transcripts whose status could not be recorded, since the last scan. */
   private recordErrors: string[] = [];
   private partsError?: string;
-  /** Counts the reads of the statuses, so that only the latest one shows its result. */
+  /** Counts the reads of the statuses and the choices of a folder, so that only the latest read shows its result. */
   private statusReads = 0;
 
   constructor(private readonly deps: AppDeps) {
@@ -299,6 +299,7 @@ export class AppModel extends EventTarget {
   setWorkspace(dir: DirHandle) {
     this.workspace = dir;
     this.transcriptFiles = [];
+    this.statusReads++;
     this.dropSettled();
     // What an earlier attempt to save found was about the other folder.
     for (const [key, u] of this.unsaved) this.unsaved.set(key, { ...u, error: undefined });
@@ -343,7 +344,8 @@ export class AppModel extends EventTarget {
         this.scanned = true;
       } catch (e) {
         this.scanError = isGone(e) ? MIC_UNREACHABLE : errorText(e);
-        await this.readTranscriptsAlone();
+        // A microphone that was read before keeps its list, and that list needs its topics.
+        await (this.scanned ? this.readStatuses() : this.readTranscriptsAlone());
       }
     }
     this.scanning = false;
@@ -361,10 +363,10 @@ export class AppModel extends EventTarget {
 
   /** Reads the transcripts when no recordings can be listed. The statuses stay as they are. */
   private async readTranscriptsAlone() {
-    const { workspace, statusReads } = this;
-    const { files, error } = await this.listTranscripts(workspace);
-    // A read of the statuses that began meanwhile lists the transcripts too.
-    if (workspace !== this.workspace || statusReads !== this.statusReads) return;
+    const { statusReads } = this;
+    const { files, error } = await this.listTranscripts(this.workspace);
+    // Another folder was chosen meanwhile, or a read of the statuses began, which lists the transcripts too.
+    if (statusReads !== this.statusReads) return;
     this.transcriptFiles = files;
     this.transcriptsError = error;
     this.changed();

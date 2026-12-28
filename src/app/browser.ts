@@ -68,7 +68,12 @@ export function browserFileActions(): FileActions {
   const canShare = !!navigator.share && !!navigator.canShare?.({ files: [new File(['text'], 'transcript.txt', { type: 'text/plain' })] });
   return {
     canShare,
-    copy: async (text) => navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((t) => new Blob([t], { type: 'text/plain' })) })]),
+    async copy(text) {
+      const blob = text.then((t) => new Blob([t], { type: 'text/plain' }));
+      // The caller has `text` and says why it failed.
+      blob.catch(() => {});
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+    },
     share: (file) => navigator.share({ files: [file] }),
     download(fileName, file) {
       const a = document.createElement('a');

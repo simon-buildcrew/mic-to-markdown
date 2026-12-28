@@ -28,7 +28,8 @@ interface Press {
 }
 
 const isRefused = (e: unknown) => e instanceof DOMException && e.name === 'NotAllowedError';
-const isClosed = (e: unknown) => e instanceof DOMException && e.name === 'AbortError';
+/** The user closed the share menu, or it is still open from an earlier press. */
+const isNoFailure = (e: unknown) => e instanceof DOMException && (e.name === 'AbortError' || e.name === 'InvalidStateError');
 
 export class WaysOut {
   /** The latest press on each file. */
@@ -92,7 +93,7 @@ export class WaysOut {
       try {
         await this.actions.share(file);
       } catch (e) {
-        if (isClosed(e)) return undefined;
+        if (isNoFailure(e)) return undefined;
         if (!isRefused(e)) throw e;
         if (kept) throw new Error('The browser refused to share the file. Download it instead.');
         press.file = file;

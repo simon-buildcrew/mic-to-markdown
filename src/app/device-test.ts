@@ -19,6 +19,8 @@ const CHUNKS_ENCODED = 2;
 const NOISE_SEC = 840;
 const TEST_FILE = 'mic-to-markdown-test.md';
 const TEST_TEXT = 'Written by the device test of Mic-to-Markdown. You can delete this file.\n';
+/** Differs from the other text, so that step 4 does not take the file for its own and delete it. */
+const MICROPHONE_TEXT = 'Written to the microphone by the device test of Mic-to-Markdown. You can delete this file.\n';
 
 const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
 const fileText = (f: File) => `${f.size} bytes, modified ${f.lastModified} (${new Date(f.lastModified).toLocaleString('sv')})`;
@@ -214,7 +216,7 @@ class DeviceTest extends LitElement {
       const { log } = this;
       const dir = await log.step('folder picker', () => window.showDirectoryPicker({ id: 'test-target', mode: 'readwrite' }), (d) => `folder "${d.name}"`);
       if (await log.step('look for recordings', () => this.hasRecordings(dir), String)) return log.add('this folder has recordings, so nothing is written there; choose another one');
-      if (await this.writeTestFile(dir)) await log.step('delete it', () => dir.removeEntry(TEST_FILE));
+      if (await this.writeTestFile(dir, TEST_TEXT)) await log.step('delete it', () => dir.removeEntry(TEST_FILE));
     });
 
   private writeToMicrophone = () =>
@@ -226,11 +228,11 @@ class DeviceTest extends LitElement {
       const path = await log.step('look where it is', () => microphone.resolve(dir), (p) => (p ? [microphone.name, ...p].join('/') : 'not on the microphone'));
       if (!path?.length) return log.add('this is not a folder inside the microphone of step 1, so nothing is written there; choose another one');
       if (await log.step('look for recordings', () => hasWav(dir as unknown as ScanDir), String)) return log.add('this folder has recordings, so nothing is written there; choose another one');
-      if (await this.writeTestFile(dir)) log.add(`${TEST_FILE} stays there; eject the microphone, record something, and open it again with step 1`);
+      if (await this.writeTestFile(dir, MICROPHONE_TEXT)) log.add(`${TEST_FILE} stays there; eject the microphone, record something, and open it again with step 1`);
     });
 
   /** Writes the test file and reads it back. False when a file of that name is there that is not from this test. */
-  private async writeTestFile(dir: FileSystemDirectoryHandle): Promise<boolean> {
+  private async writeTestFile(dir: FileSystemDirectoryHandle, content: string): Promise<boolean> {
     const { log } = this;
     const read = () => dir.getFileHandle(TEST_FILE).then(async (h) => (await h.getFile()).text()).catch((e: unknown) => {
       if (isNotFound(e)) return undefined;
@@ -238,15 +240,15 @@ class DeviceTest extends LitElement {
     });
     const existing = await log.step(`look for an earlier ${TEST_FILE}`, read, (text) => (text === undefined ? 'none' : `${text.length} characters`));
     // An empty one is what an earlier try left that could not write.
-    if (existing !== undefined && existing !== '' && existing !== TEST_TEXT) {
+    if (existing !== undefined && existing !== '' && existing !== content) {
       log.add(`${TEST_FILE} is there and not from this test; it stays as it is`);
       return false;
     }
     const file = await log.step('create the file', () => dir.getFileHandle(TEST_FILE, { create: true }));
     const writable = await log.step('open it for writing', () => file.createWritable());
-    await log.step('write', () => writable.write(TEST_TEXT));
+    await log.step('write', () => writable.write(content));
     await log.step('close', () => writable.close());
-    await log.step('read it back', async () => (await file.getFile()).text(), (text) => (text === TEST_TEXT ? 'same text' : `DIFFERENT text of ${text.length} characters`));
+    await log.step('read it back', async () => (await file.getFile()).text(), (text) => (text === content ? 'same text' : `DIFFERENT text of ${text.length} characters`));
     return true;
   }
 
