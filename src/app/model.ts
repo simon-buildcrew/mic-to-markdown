@@ -95,6 +95,9 @@ export interface Job {
   whyNew?: WhyNew;
 }
 
+/** In the first real recordings the longest break inside one topic was 57 minutes, and the next longer one 319. */
+const DEFAULT_BREAK_MIN = 60;
+
 /** A finished transcript that is not in the target folder. */
 export interface Unsaved {
   transcript: FinishedTranscript;
@@ -142,6 +145,8 @@ export class AppModel extends EventTarget {
   readonly unsaved = new Map<string, Unsaved>();
   /** Settles when the latest change to the drafts is stored, or could not be. */
   draftsStored: Promise<void> = Promise.resolve();
+  /** A break of this many minutes ends a suggested group. */
+  breakMin = DEFAULT_BREAK_MIN;
 
   private views: RecordingView[] = [];
   private transcripts: (TopicView & { kind: 'transcript'; sources: Set<string> })[] = [];
@@ -196,7 +201,8 @@ export class AppModel extends EventTarget {
     return undefined;
   }
 
-  private isLocked(key: string): boolean {
+  /** Whether a queued or running job has this recording, so that it cannot be moved or sent. */
+  isLocked(key: string): boolean {
     const found = this.jobOf(key);
     return !!found && isActive(found.job);
   }
@@ -225,10 +231,27 @@ export class AppModel extends EventTarget {
     return !!this.saving?.recordings.includes(key);
   }
 
-  /** Whether `transcribeRecording` can run now: neither the recording nor the transcript that covers it is in use. */
+  /** Whether `transcribeRecordings` can take this recording now: neither it nor the transcript that covers it is in use. */
   canTranscribe(key: string): boolean {
     const { outputFile } = this.view(key) ?? {};
     return !this.isLocked(key) && !this.isSaving(key) && !(outputFile && this.topicIsLocked(outputFile));
+  }
+
+  /** Whether `transcribe` can run now: all recordings of the topic are in the folder, and none is in use. */
+  canStart(id: string): boolean {
+    const draft = this.history.drafts.find((d) => d.id === id);
+    const topic = this.transcripts.find((t) => t.id === id);
+    const keys = draft ? draft.recordings.map((r) => r.key) : topic?.complete ? topic.recordings : [];
+    return keys.length > 0 && !this.topicIsLocked(id) && keys.every((k) => this.view(k) && !this.isLocked(k) && !this.isSaving(k));
+  }
+
+  /** The files of a recording in the folder. */
+  audioOf(key: string): RecordingInput | undefined {
+    const files = this.view(key)?.session.files.map((f) => {
+      const r = this.listed.find((x) => x.name === f.name)!;
+      return { name: f.name, blob: r.file, header: r.header, startedAtMs: f.startedAtMs };
+    });
+    return files && { files };
   }
 
   /** The finished parts that the next run of this recording reuses, and whether they are lost with the tab. */
@@ -348,7 +371,15 @@ export class AppModel extends EventTarget {
 
   // Drafts
 
+  setBreakMin(breakMin: number): void {
+    this.breakMin = breakMin;
+    // Unstored it lasts as long as the tab, which is no loss worth a message.
+    this.deps.topics.writeBreakMin(breakMin).catch(() => {});
+    this.changed();
+  }
+
   private async readDrafts() {
+    this.breakMin = (await this.deps.topics.readBreakMin().catch(() => undefined)) ?? DEFAULT_BREAK_MIN;
     try {
       this.history = { drafts: await this.deps.topics.read(), past: [] };
     } catch (e) {
@@ -433,17 +464,18 @@ export class AppModel extends EventTarget {
   // Jobs
 
   /**
-   * Transcribes one recording: as a topic of its own, with the draft it is in, or, when a transcript covers it, again
-   * after a question.
+   * Transcribes recordings as one topic: the draft that holds exactly these, or a new one with this name. A single
+   * recording that a transcript covers is transcribed again after a question.
    */
-  async transcribeRecording(key: string): Promise<void> {
-    const recording = this.recordings.find((r) => r.key === key);
-    if (!recording || !this.canTranscribe(key)) return;
-    const { status, outputFile, draft } = recording;
-    if (status !== 'pending' && outputFile) return this.ask(outputFile, [key], (files, dir) => replacementFor(outputFile, files, dir));
+  async transcribeRecordings(keys: string[], name = ''): Promise<void> {
+    if (keys.length === 0 || !keys.every((k) => this.view(k) && this.canTranscribe(k))) return;
+    const { status, outputFile } = this.view(keys[0]!)!;
+    const draft = this.history.drafts.find((d) => d.recordings.length === keys.length && d.recordings.every((r) => keys.includes(r.key)));
+    if (keys.length === 1 && status !== 'pending' && outputFile) return this.ask(outputFile, keys, (files, dir) => replacementFor(outputFile, files, dir));
     // Checked before there is a draft, so that a click without a key leaves none behind.
-    if (!this.ready(key, [key])) return;
-    return this.transcribe(draft ?? this.assign([key])!);
+    if (!this.ready(draft?.id ?? keys.join(), keys)) return;
+    if (draft && name) this.rename(draft.id, name);
+    return this.transcribe(draft?.id ?? this.assign(keys, { name })!);
   }
 
   /**
@@ -544,12 +576,7 @@ export class AppModel extends EventTarget {
   private enqueue(task: Pick<Task, 'id' | 'recordings' | 'name' | 'destination' | 'draft'>): void {
     const { id, recordings } = task;
     if (this.topicIsLocked(id) || recordings.some((k) => this.isLocked(k) || this.isSaving(k)) || !this.ready(id, recordings)) return;
-    const input = recordings.map((k) => ({
-      files: this.view(k)!.session.files.map((f) => {
-        const r = this.listed.find((x) => x.name === f.name)!;
-        return { name: f.name, blob: r.file, header: r.header, startedAtMs: f.startedAtMs };
-      }),
-    }));
+    const input = recordings.map((k) => this.audioOf(k)!);
     this.history = { ...this.history, past: [] };
     this.queue.push({ ...task, input, store: this.store!, workspace: this.workspace!, controller: new AbortController() });
     this.setJob(id, { state: 'queued', recordings });

@@ -19,6 +19,16 @@ describe('topicStore', () => {
     expect(await topicStore(db).read()).toEqual(DRAFTS);
   });
 
+  it('keeps the break apart from the drafts, and takes only a number for it', async () => {
+    const db = name();
+    expect(await topicStore(db).readBreakMin()).toBeUndefined();
+    await topicStore(db).writeBreakMin(90);
+    expect(await topicStore(db).readBreakMin()).toBe(90);
+    expect(await topicStore(db).read()).toEqual([]);
+    await idbRequest(db, 'topics', 'readwrite', (s) => s.put('long', 'breakMin'));
+    expect(await topicStore(db).readBreakMin()).toBeUndefined();
+  });
+
   it.each([
     ['something else', 'drafts'],
     ['a draft without recordings', [{ id: 'one', name: '' }]],

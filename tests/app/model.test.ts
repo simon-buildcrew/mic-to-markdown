@@ -34,7 +34,7 @@ function keyOf(m: AppModel, id: string): string {
   for (const r of m.recordings) seen.set(r.session.id, r.key);
   return seen.get(id)!;
 }
-const start = (m: AppModel, id: string) => m.transcribeRecording(keyOf(m, id));
+const start = (m: AppModel, id: string) => m.transcribeRecordings([keyOf(m, id)]);
 const jobOf = (m: AppModel, id: string) => m.jobOf(keyOf(m, id))?.job;
 const cancel = (m: AppModel, id: string) => m.cancel(m.jobOf(keyOf(m, id))!.id);
 /** Answers the question before a recording is transcribed again. */
@@ -875,7 +875,7 @@ describe('drafts', () => {
 
   it('are not overwritten when they cannot be read; new ones last until the tab is closed', async () => {
     const write = vi.fn<TopicStore['write']>(async () => {});
-    const t = await setup({ topics: { read: () => Promise.reject(new Error('broken')), write } });
+    const t = await setup({ topics: { ...databases().topics, read: () => Promise.reject(new Error('broken')), write } });
     expect(t.model.draftsError).toMatch(/broken.*until you close this tab/s);
     expect(t.status()).toEqual({ [NOON]: 'pending', [MORNING]: 'pending' });
     t.model.assign(both(t.model));
@@ -892,7 +892,7 @@ describe('drafts', () => {
     const write = async (_: Draft[]) => {
       if (full) throw new Error('disk full');
     };
-    const t = await setup({ topics: { read: async () => [], write } });
+    const t = await setup({ topics: { ...databases().topics, write } });
     const id = t.model.assign(both(t.model))!;
     await t.model.draftsStored;
     expect(t.model.draftsError).toMatch(/disk full/);
@@ -917,6 +917,50 @@ describe('drafts', () => {
     await done(t.model, NOON);
     t.model.undo();
     expect(drafts(t.model).map((d) => d.id)).toEqual([id]);
+  });
+
+  it('are made from the selected recordings when these are transcribed, with the name', async () => {
+    const t = await setup();
+    await t.model.transcribeRecordings(both(t.model), 'Kitchen');
+    await done(t.model, MORNING);
+    expect([...t.workspace.files.keys()]).toEqual(['2026-12-27_09-00_kitchen_transkript.md']);
+    expect(t.workspace.files.get('2026-12-27_09-00_kitchen_transkript.md')).toContain('## Recording 2');
+  });
+
+  it('are used again when exactly their recordings are transcribed, and left alone when one of them is', async () => {
+    const t = await setup({ isOnline: () => false });
+    const id = t.model.assign(both(t.model), { name: 'Kitchen' })!;
+    await t.model.transcribeRecordings(both(t.model).reverse());
+    await done(t.model, MORNING);
+    expect(drafts(t.model).map((d) => [d.id, d.draft.name])).toEqual([[id, 'Kitchen']]);
+    await start(t.model, NOON);
+    await done(t.model, NOON);
+    expect(drafts(t.model).map((d) => [d.draft.name, d.draft.recordings.map((r) => r.key)])).toEqual([['Kitchen', [keyOf(t.model, MORNING)]], ['', [keyOf(t.model, NOON)]]]);
+  });
+
+  it('are not made for several recordings without a key', async () => {
+    const t = await setup({ apiKey: () => '' });
+    await t.model.transcribeRecordings(both(t.model));
+    expect(drafts(t.model)).toEqual([]);
+    expect(jobOf(t.model, NOON)).toMatchObject({ state: 'failed', error: expect.stringMatching(/API key/) });
+  });
+
+  it('say whether they can start', async () => {
+    let stop = (_: Error) => {};
+    const t = await setup({ encode: () => new Promise((_, no) => (stop = no)) });
+    const id = t.model.assign(both(t.model))!;
+    expect([t.model.canStart(id), t.model.canStart('unknown')]).toEqual([true, false]);
+    const gone = t.tree[NOON_FILE]!;
+    delete t.tree[NOON_FILE];
+    await t.model.scan();
+    expect(t.model.canStart(id)).toBe(false);
+    t.tree[NOON_FILE] = gone;
+    await t.model.scan();
+    await t.model.transcribe(id);
+    expect(t.model.canStart(id)).toBe(false);
+    stop(new Error('stopped'));
+    await done(t.model, MORNING);
+    expect(t.model.canStart(id)).toBe(true);
   });
 
   it('cannot be changed while they are queued or running', async () => {
@@ -1015,8 +1059,8 @@ describe('drafts', () => {
     const [a, b] = ['audio_261227_090000_orig.wav', 'audio_261227_090030_orig.wav'];
     const t = await setup({}, { [a]: wav(a, 5), [b]: wav(b, 5) });
     const [late, early] = t.model.recordings.map((r) => r.key);
-    await t.model.transcribeRecording(early!);
-    await t.model.transcribeRecording(late!);
+    await t.model.transcribeRecordings([early!]);
+    await t.model.transcribeRecordings([late!]);
     await vi.waitFor(() => expect(t.workspace.files.size).toBe(2));
     expect([...t.workspace.files].map(([name, text]) => [name, /Source: (.*)/.exec(text)![1]])).toEqual([[TRANSCRIPT, a], [`${MORNING}_2_transkript.md`, b]]);
   });
@@ -1040,6 +1084,32 @@ describe('drafts', () => {
     expect(tab.model.recordings.map((r) => [r.status, r.draft])).toEqual([['transcribed', undefined], ['transcribed', undefined]]);
     expect(drafts(tab.model)).toEqual([]);
   });
+});
+
+describe('the break that ends a suggested group', () => {
+  it('is 60 minutes, and a chosen one is there after a reload', async () => {
+    const n = dbs++;
+    const t = await setup(databases(n));
+    expect(t.model.breakMin).toBe(60);
+    t.model.setBreakMin(120);
+    await vi.waitFor(async () => expect(await databases(n).topics.readBreakMin()).toBe(120));
+    const again = await setup(databases(n));
+    expect(again.model.breakMin).toBe(120);
+  });
+
+  it('is 60 minutes when the stored one cannot be read, also beside drafts that cannot be read', async () => {
+    const fail = () => Promise.reject(new Error('broken'));
+    const t = await setup({ topics: { read: fail, write: fail, readBreakMin: fail, writeBreakMin: fail } });
+    expect(t.model.breakMin).toBe(60);
+    t.model.setBreakMin(30);
+    expect(t.model.breakMin).toBe(30);
+  });
+});
+
+it('gives the audio of a recording in the folder, and none of another', async () => {
+  const t = await setup();
+  expect(t.model.audioOf(keyOf(t.model, MORNING))!.files.map((f) => [f.name, f.blob.size, f.header.durationSec])).toEqual([[FILE, 4044, 100]]);
+  expect(t.model.audioOf('unknown')).toBeUndefined();
 });
 
 describe('adding to a finished topic', () => {

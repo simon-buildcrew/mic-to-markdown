@@ -249,7 +249,7 @@ export class MicApp extends LitElement {
         ${active || job?.state === 'exists'
           ? nothing
           : html`<div class="actions">
-              <button class=${status === 'pending' && !unsaved ? 'primary' : ''} ?disabled=${!m.canTranscribe(key)} @click=${() => m.transcribeRecording(key)}>${status === 'pending' ? 'Transcribe' : 'Transcribe again'}</button>
+              <button class=${status === 'pending' && !unsaved ? 'primary' : ''} ?disabled=${!m.canTranscribe(key)} @click=${() => m.transcribeRecordings([key])}>${status === 'pending' ? 'Transcribe' : 'Transcribe again'}</button>
             </div>`}
         <details>
           <summary>Files</summary>
