@@ -6,10 +6,12 @@ import type { DirHandle } from '../../src/core/fs';
 export class FakeDir implements DirHandle {
   readonly files = new Map<string, string>();
   writes = 0;
+  /** Listing the folder fails, as when it was deleted or its drive unplugged. */
+  gone = false;
 
   constructor(
     initial: Record<string, string> = {},
-    readonly writable = true,
+    public writable = true,
   ) {
     for (const [k, v] of Object.entries(initial)) this.files.set(k, v);
   }
@@ -44,6 +46,7 @@ export class FakeDir implements DirHandle {
   }
 
   async *keys() {
+    if (this.gone) throw new DOMException('the folder is gone', 'NotFoundError');
     yield* this.files.keys();
   }
 }

@@ -1,10 +1,11 @@
 // The app's one screen.
 
 import { css, html, LitElement, nothing, type TemplateResult } from 'lit';
-import type { Retry } from '../core/geminiClient';
+import { errorText } from '../core/errorText';
 import type { Progress } from '../core/pipeline';
+import { overlappingFiles } from '../core/sessionGrouper';
 import { browserDeps, isSupported, loadKey, pickFolder, reconnectFolder, rememberedFolder, saveKey, ScreenLock, type FolderKind } from './browser';
-import { AppModel, type Job, type MicDir, type SessionStatus, type SessionView } from './model';
+import { AppModel, recordingsKey, type Job, type MicDir, type SessionStatus, type SessionView, type Unsaved } from './model';
 
 const FOLDERS = {
   mic: { noun: 'recordings folder', title: 'Recordings', hint: 'The microphone, or a folder with its WAV files. Opened read-only.' },
@@ -26,15 +27,19 @@ function progressText(p: Progress | undefined): string {
   if (!p) return 'Starting';
   if (p.step === 'writing') return 'Writing the transcript';
   const what = p.step === 'encoding' ? 'Compressing' : 'Transcribing';
-  return `${what} part ${p.chunk} of ${p.of}${p.extra ? `, extra request ${p.extra}` : ''}`;
+  return `${what} part ${p.chunk} of ${p.of}${p.extra ? ' again, for a stretch Gemini left out' : ''}`;
 }
 
-function retryText(r: Retry): string {
+function retryText(r: NonNullable<Job['retry']>): string {
+  if (r.running) return `Attempt ${r.attempt} of ${r.of} is running.`;
   const why = r.status === undefined ? 'No connection to Gemini' : r.status === 429 ? 'Gemini’s request limit is reached' : r.status === 503 ? 'Gemini is busy' : `Gemini answered with error ${r.status}`;
   return `${why}. Waiting ${duration(r.waitMs / 1000)}, then attempt ${r.attempt} of ${r.of}.`;
 }
 
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+/** The handler of a button that answers a question. The second click of a double-click came before it was read. */
+const answer = (run: () => void) => (e: MouseEvent) => {
+  if (e.detail < 2) run();
+};
 
 export class MicApp extends LitElement {
   private readonly model = new AppModel(browserDeps());
@@ -62,9 +67,9 @@ export class MicApp extends LitElement {
     this.requestUpdate();
   };
 
-  /** The browser then asks before closing the tab, which would end the job. */
+  /** The browser then asks before closing the tab. */
   private onLeave = (e: BeforeUnloadEvent) => {
-    if (this.model.busy) e.preventDefault();
+    if (this.model.wouldLose) e.preventDefault();
   };
 
   private async restore() {
@@ -91,7 +96,7 @@ export class MicApp extends LitElement {
       const handle = how === 'pick' ? await pickFolder(kind) : known && (await reconnectFolder(kind, known)) ? known : null;
       if (handle) this.use(kind, handle);
     } catch (e) {
-      this.folderError = message(e);
+      this.folderError = errorText(e);
     }
     this.requestUpdate();
   }
@@ -135,6 +140,7 @@ export class MicApp extends LitElement {
   private list(): TemplateResult | typeof nothing {
     const m = this.model;
     if (!m.mic) return nothing;
+    const listed = new Set(m.sessions.map((s) => recordingsKey(s.session)));
     return html`
       <section>
         <div class="bar">
@@ -142,13 +148,25 @@ export class MicApp extends LitElement {
           <button ?disabled=${m.scanning} @click=${() => m.scan()}>${m.scanning ? 'Reading the folder' : 'Read the folder again'}</button>
         </div>
         ${m.scanError ? html`<p class="error" role="alert">The recordings folder could not be read: ${m.scanError}</p>` : nothing}
+        ${m.statusErrors.map((e) => html`<p class="error" role="alert">${e}</p>`)}
         ${m.scanned && m.sessions.length === 0 ? html`<p>No WAV recordings in this folder.</p>` : nothing}
         <ul class="sessions">
+          ${[...m.unsaved]
+            .filter(([key]) => !listed.has(key))
+            .map(
+              ([key, u]) => html`
+                <li class="card">
+                  <h3>${day.format(u.transcript.startedAtMs)}, ${time.format(u.transcript.startedAtMs)}</h3>
+                  <p class="hint">This session is no longer in the list, or its files have changed.</p>
+                  ${this.unsaved(key, u)}
+                </li>
+              `,
+            )}
           ${m.sessions.map((s) => this.session(s))}
         </ul>
         ${m.unreadable.length
           ? html`<details>
-              <summary>${m.unreadable.length} ${m.unreadable.length === 1 ? 'file' : 'files'} left out</summary>
+              <summary>${m.unreadable.length} ${m.unreadable.length === 1 ? 'file or folder' : 'files or folders'} left out</summary>
               <ul>
                 ${m.unreadable.map((f) => html`<li>${f.name}: ${f.reason}</li>`)}
               </ul>
@@ -162,6 +180,10 @@ export class MicApp extends LitElement {
     const job = this.model.jobs.get(s.id);
     const active = job?.state === 'queued' || job?.state === 'running';
     const seconds = s.files.reduce((sum, f) => sum + f.durationSec, 0);
+    const key = recordingsKey(s);
+    const unsaved = this.model.unsaved.get(key);
+    const kept = this.model.keptParts(s);
+    const overlapping = overlappingFiles(s);
     return html`
       <li class="card">
         <div class="bar">
@@ -171,12 +193,17 @@ export class MicApp extends LitElement {
           </div>
           ${active ? nothing : html`<span class="status ${status}">${STATUS[status]}</span>`}
         </div>
+        ${overlapping.length ? html`<p class="warning">These files overlap in time, so what they share is transcribed more than once: ${overlapping.join(', ')}</p>` : nothing}
         ${job ? this.job(s.id, job) : nothing}
+        ${unsaved && !active ? this.unsaved(key, unsaved) : nothing}
+        ${kept && !unsaved && !active
+          ? html`<p class="hint">${kept} finished ${kept === 1 ? 'part is' : 'parts are'} kept until you close this tab. Transcribing again continues from there.</p>`
+          : nothing}
         ${status !== 'pending' && outputFile && !active ? html`<p class="folder">${outputFile}</p>` : nothing}
         ${active || job?.state === 'exists'
           ? nothing
           : html`<div class="actions">
-              <button class=${status === 'pending' ? 'primary' : ''} @click=${() => this.model.transcribe(s.id)}>${status === 'pending' ? 'Transcribe' : 'Transcribe again'}</button>
+              <button class=${status === 'pending' && !unsaved ? 'primary' : ''} ?disabled=${this.model.isSaving(s.id)} @click=${() => this.model.transcribe(s.id)}>${status === 'pending' ? 'Transcribe' : 'Transcribe again'}</button>
             </div>`}
         <details>
           <summary>Files</summary>
@@ -199,6 +226,7 @@ export class MicApp extends LitElement {
             <progress max="1" .value=${part}></progress>
             <p>${job.state === 'queued' ? 'Waiting for the session before it' : progressText(p)}</p>
             ${job.retry ? html`<p class="hint">${retryText(job.retry)}</p>` : nothing}
+            ${job.state === 'running' ? html`<p class="hint">Keep this tab in front and the computer plugged in until the transcript is written.</p>` : nothing}
           </div>
           <div class="actions"><button ?disabled=${!this.model.canCancel(id)} @click=${() => this.model.cancel(id)}>Cancel</button></div>
         `;
@@ -206,26 +234,44 @@ export class MicApp extends LitElement {
       case 'exists':
         return html`
           <p>${job.fileName} is already in the transcripts folder. Replacing it discards any edits in it.</p>
-          <div class="actions"><button @click=${() => this.model.transcribe(id, { overwrite: true })}>Replace it</button></div>
+          <div class="actions"><button @click=${answer(() => this.model.transcribe(id, { overwrite: true }))}>Replace it</button></div>
         `;
       case 'cancelled':
         return html`<p class="hint">Cancelled. Nothing was written.</p>`;
       case 'failed':
-        return html`
-          <p class="error" role="alert">${job.error}</p>
-          ${job.unsaved ? html`<p>The transcript is finished but could not be saved. <button @click=${() => this.download(job.unsaved!)}>Download it</button></p>` : nothing}
-        `;
+        return html`<p class="error" role="alert">${job.error}</p>`;
       case 'done':
         return nothing;
     }
   }
 
-  private download({ fileName, text }: NonNullable<Job['unsaved']>) {
+  private unsaved(key: string, u: Unsaved): TemplateResult {
+    const { fileName } = u.transcript;
+    const save = () => this.model.saveAgain(key);
+    const replace = answer(() => this.model.saveAgain(key, { overwrite: true }));
+    return html`
+      ${u.error ? html`<p class="error" role="alert">${u.error}</p>` : nothing}
+      <p>
+        ${u.exists
+          ? `The transcript is finished, but ${fileName} is already in the transcripts folder. Replacing it discards any edits in it.`
+          : u.downloaded
+            ? `${fileName} was downloaded. It is not in the transcripts folder.`
+            : `The transcript is finished but not saved. ${fileName} is kept only until you close this tab.`}
+      </p>
+      <div class="actions">
+        <button class="primary" ?disabled=${!this.model.canSave(key)} @click=${u.exists ? replace : save}>${u.exists ? 'Replace it' : 'Save again'}</button>
+        <button @click=${() => this.download(key, u)}>Download it</button>
+      </div>
+    `;
+  }
+
+  private download(key: string, { transcript: { fileName, text } }: Unsaved) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
     a.download = fileName;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    this.model.markDownloaded(key);
   }
 
   static override styles = css`
@@ -247,6 +293,7 @@ export class MicApp extends LitElement {
     .status.transcribed { color: var(--good); font-weight: 600; }
     .status.notes { color: var(--warn); font-weight: 600; }
     .error { color: var(--bad); overflow-wrap: anywhere; }
+    .warning { color: var(--warn); overflow-wrap: anywhere; }
     label { font-weight: 600; font-size: 1.05rem; display: block; }
     input { font: inherit; width: 100%; box-sizing: border-box; margin: 8px 0 4px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--page); color: inherit; }
     button { font: inherit; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); color: inherit; cursor: pointer; }

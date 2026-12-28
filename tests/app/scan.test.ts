@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { scanMic } from '../../src/app/scan';
+import { scanMic, type ScanDir } from '../../src/app/scan';
 import { fakeMic } from '../fixtures/fakeMic';
 import { buildWav, type WavSpec } from '../fixtures/wav';
 
@@ -44,5 +44,38 @@ describe('scanMic', () => {
       { name: 'empty.wav', reason: expect.stringContaining('no audio') },
       { name: 'SUB/good.wav', reason: expect.stringContaining('same name') },
     ]);
+  });
+
+  it('reports a subfolder it cannot list and goes on with the rest', async () => {
+    const locked: ScanDir = {
+      kind: 'directory',
+      async *entries() {
+        throw new DOMException('not allowed here', 'NotAllowedError');
+      },
+    };
+    const good = fakeMic({ 'a.wav': wav('a.wav'), 'z.wav': wav('z.wav') });
+    const mic: ScanDir = {
+      kind: 'directory',
+      async *entries() {
+        const files = [];
+        for await (const e of good.entries()) files.push(e);
+        yield files[0]!;
+        yield ['LOCKED', locked] as const;
+        yield files[1]!;
+      },
+    };
+    const { recordings, unreadable } = await scanMic(mic);
+    expect(recordings.map((r) => r.name)).toEqual(['a.wav', 'z.wav']);
+    expect(unreadable).toEqual([{ name: 'LOCKED/', reason: 'not allowed here' }]);
+  });
+
+  it('says that the mic is unreachable when a file can no longer be opened', async () => {
+    const mic: ScanDir = {
+      kind: 'directory',
+      async *entries() {
+        yield ['a.wav', { kind: 'file', getFile: async () => Promise.reject(new DOMException('raw browser text', 'NotFoundError')) }] as const;
+      },
+    };
+    expect((await scanMic(mic)).unreadable).toEqual([{ name: 'a.wav', reason: expect.stringMatching(/microphone or its folder is no longer reachable.*Reconnect/) }]);
   });
 });

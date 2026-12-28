@@ -17,7 +17,9 @@ Open https://simon-buildcrew.github.io/mic-to-markdown/ in Chrome or Edge on a c
 1. Connect the microphone and choose its folder under "Recordings". A folder with copied WAV files works too. The app opens it read-only and cannot change or delete a recording.
 2. Choose the folder for the Markdown files under "Transcripts".
 3. Enter a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
-4. Press "Transcribe" on a session and keep the tab open until the file name appears.
+4. Press "Transcribe" on a session. Keep this tab in front and the computer plugged in until the file name appears: browsers slow down hidden tabs, and a sleeping computer stops the work.
+
+If a run fails or you cancel it, the finished parts are kept while the tab stays open, and "Transcribe" continues from there. This also works after the microphone was reconnected, or the next day when the daily quota was used up. If only saving the file failed, press "Save again" or download the transcript; nothing is sent to Google again.
 
 The audio is sent to Google. Transcribe only conversations whose participants agreed to that.
 

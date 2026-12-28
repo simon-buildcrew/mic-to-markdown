@@ -12,7 +12,7 @@ const T = { timeout: 30_000 };
 
 let mic: FileSystemDirectoryHandle;
 let target: FileSystemDirectoryHandle;
-let gemini: ReturnType<typeof vi.fn<(url: string) => Promise<Response>>>;
+let gemini: ReturnType<typeof vi.fn<(url: string, init?: RequestInit) => Promise<Response>>>;
 
 const word = (text: string, at: number) => ({ type: 'word_info', text, speaker: 'spk:0', start_offset: `${at}s`, end_offset: `${at + 1}s` });
 const answer = () => Response.json({ status: 'completed', steps: [{ content: [{ annotations: [word('Hello', 1), word('world', 3)] }] }] });
@@ -60,7 +60,7 @@ beforeEach(async () => {
   vi.stubGlobal('showDirectoryPicker', vi.fn(async (o: { id: string }) => (o.id === 'mic' ? mic : target)));
   gemini = vi.fn(async () => answer());
   const realFetch = window.fetch;
-  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (String(url).includes('googleapis.com') ? gemini(url) : realFetch(url, init)));
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => (String(url).includes('googleapis.com') ? gemini(url, init) : realFetch(url, init)));
 });
 
 afterEach(() => {
@@ -122,11 +122,140 @@ it('replaces an existing transcript only after a second click', async () => {
 
 it('says that Gemini is busy while it waits to try again', async () => {
   localStorage.setItem('gemini-api-key', 'test-key');
-  gemini.mockImplementation(async () => Response.json({}, { status: 503 }));
+  // The second attempt gets no answer, so it is still running when the test looks.
+  gemini.mockImplementationOnce(async () => Response.json({}, { status: 503 })).mockImplementation(
+    (_url, init) => new Promise((_, reject) => init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason))),
+  );
   open();
   await chooseFolders();
   await button('Transcribe').click();
   await expect.element(page.getByText(/Gemini is busy.*attempt 2 of 20/), T).toBeVisible();
+  await expect.element(page.getByText('Attempt 2 of 20 is running.'), T).toBeVisible();
   await button('Cancel').click();
   await expect.element(page.getByText('Cancelled. Nothing was written.')).toBeVisible();
+});
+
+/** Whether the browser would ask before closing the tab. */
+const asksBeforeClosing = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+
+it('offers a transcript it could not save again, warns before closing until then, and sends no new request', async () => {
+  localStorage.setItem('gemini-api-key', 'test-key');
+  open();
+  await chooseFolders();
+  await expect.element(button('Transcribe')).toBeVisible();
+  expect(asksBeforeClosing()).toBe(false);
+  vi.spyOn(FileSystemFileHandle.prototype, 'createWritable').mockRejectedValueOnce(new DOMException('no space left', 'QuotaExceededError'));
+  await button('Transcribe').click();
+  await expect.element(button('Save again'), T).toBeVisible();
+  await expect.element(button('Download it')).toBeVisible();
+  expect(asksBeforeClosing()).toBe(true);
+
+  // Its session is no longer listed.
+  await mic.removeEntry(REC);
+  await button('Read the folder again').click();
+  await expect.element(page.getByText('No WAV recordings in this folder.')).toBeVisible();
+  await expect.element(page.getByText(TRANSCRIPT, { exact: false })).toBeVisible();
+
+  await write(target, TRANSCRIPT, 'my edits');
+  await button('Save again').click();
+  await expect.element(button('Replace it')).toBeVisible();
+  expect(await read(TRANSCRIPT)).toBe('my edits');
+  await button('Replace it').click();
+  await expect.element(button('Replace it')).not.toBeInTheDocument();
+  expect(await read(TRANSCRIPT)).toMatch(/Hello world/);
+  expect(gemini).toHaveBeenCalledTimes(1);
+  expect(asksBeforeClosing()).toBe(false);
+});
+
+it('does not take a double-click on "Save again" for the answer to replace a file', async () => {
+  localStorage.setItem('gemini-api-key', 'test-key');
+  await page.viewport(1280, 800);
+  open();
+  await chooseFolders();
+  vi.spyOn(FileSystemFileHandle.prototype, 'createWritable').mockRejectedValueOnce(new DOMException('no space left', 'QuotaExceededError'));
+  await button('Transcribe').click();
+  await expect.element(button('Save again'), T).toBeVisible();
+  await write(target, TRANSCRIPT, 'my edits');
+  await button('Save again').dblClick({ delay: 60 });
+  await expect.element(button('Replace it')).toBeVisible();
+  await new Promise((r) => setTimeout(r, 300));
+  expect(await read(TRANSCRIPT)).toBe('my edits');
+  await button('Replace it').click();
+  await expect.element(button('Replace it')).not.toBeInTheDocument();
+  expect(await read(TRANSCRIPT)).toMatch(/Hello world/);
+});
+
+it('offers the transcript as a download, after which closing needs no warning', async () => {
+  localStorage.setItem('gemini-api-key', 'test-key');
+  open();
+  await chooseFolders();
+  vi.spyOn(FileSystemFileHandle.prototype, 'createWritable').mockRejectedValueOnce(new DOMException('no space left', 'QuotaExceededError'));
+  await button('Transcribe').click();
+  await expect.element(button('Download it'), T).toBeVisible();
+  let link: HTMLAnchorElement | undefined;
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    link = this;
+  });
+  await button('Download it').click();
+  await expect.element(page.getByText(/was downloaded/)).toBeVisible();
+  expect(link!.download).toBe(TRANSCRIPT);
+  expect(await (await fetch(link!.href)).text()).toMatch(/Hello world/);
+  expect(asksBeforeClosing()).toBe(false);
+  await expect.element(button('Save again')).toBeVisible();
+});
+
+it('keeps the screen on and warns before closing while a job runs, and only then', async () => {
+  localStorage.setItem('gemini-api-key', 'test-key');
+  const release = vi.fn(async () => {});
+  const request = vi.spyOn(navigator.wakeLock, 'request').mockImplementation(async () => ({ released: false, release }) as unknown as WakeLockSentinel);
+  let reply = (_: Response) => {};
+  gemini.mockImplementation(() => new Promise((r) => (reply = r)));
+  open();
+  await chooseFolders();
+  await expect.element(button('Transcribe')).toBeVisible();
+  expect(request).not.toHaveBeenCalled();
+  await button('Transcribe').click();
+  await expect.element(page.getByText('Transcribing part 1 of 1'), T).toBeVisible();
+  await expect.element(page.getByText(/Keep this tab in front and the computer plugged in/)).toBeVisible();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(release).not.toHaveBeenCalled();
+  expect(asksBeforeClosing()).toBe(true);
+  reply(answer());
+  await expect.element(page.getByText('Transcribed', { exact: true }), T).toBeVisible();
+  await vi.waitFor(() => expect(release).toHaveBeenCalledTimes(1));
+  expect(asksBeforeClosing()).toBe(false);
+});
+
+it('says that the microphone is unreachable when a recording is gone at the time it is read', async () => {
+  localStorage.setItem('gemini-api-key', 'test-key');
+  open();
+  await chooseFolders();
+  await expect.element(button('Transcribe')).toBeVisible();
+  // After the second folder's scan, which would drop the recording from the list.
+  await expect.element(page.getByText(target.name)).toBeVisible();
+  await expect.element(button('Read the folder again')).toBeVisible();
+  await mic.removeEntry(REC);
+  await button('Transcribe').click();
+  await expect.element(page.getByText(/The microphone or its folder is no longer reachable\. Reconnect it/), T).toBeVisible();
+  expect(gemini).not.toHaveBeenCalled();
+});
+
+it('warns when two files of a session hold the same time, and lists both', async () => {
+  const stereo = REC.replace('.wav', '_stereo.wav');
+  await write(mic, REC, tone(20));
+  await write(mic, stereo, tone(20));
+  open();
+  await chooseFolders();
+  await expect.element(page.getByText(/overlap in time/)).toBeVisible();
+  await expect.element(page.getByText(stereo, { exact: false }).first()).toBeInTheDocument();
+});
+
+it('names the transcripts folder, and still lists the recordings, when that folder is gone', async () => {
+  open();
+  await chooseFolders();
+  await expect.element(button('Transcribe')).toBeVisible();
+  await (await navigator.storage.getDirectory()).removeEntry(target.name, { recursive: true });
+  await button('Read the folder again').click();
+  await expect.element(page.getByText(/The transcripts folder could not be read/)).toBeVisible();
+  await expect.element(button('Transcribe')).toBeVisible();
 });
