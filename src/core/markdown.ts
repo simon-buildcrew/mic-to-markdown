@@ -5,7 +5,7 @@
 // `Source:` lines, one `**[hh:mm:ss] R1-S1:** text` line per speaker turn, and a `> Note [hh:mm:ss]:` line where
 // words are missing. The `Source:` lines alone say which recordings the file covers.
 
-import { hasDate } from './sessionGrouper';
+import { byTime, hasDate } from './sessionGrouper';
 import type { SpeakerLink, Word } from './transcript';
 
 /** A speaker's words are one turn unless they pause for longer than this. */
@@ -68,9 +68,7 @@ export function lengthText(sec: number): string {
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
 }
 
-/** By time. A recording without a date comes last, since the time it carries is false. */
-const inOrder = <T extends { startedAtMs: number }>(recordings: T[]): T[] =>
-  [...recordings].sort((a, b) => Number(hasDate(b.startedAtMs)) - Number(hasDate(a.startedAtMs)) || a.startedAtMs - b.startedAtMs);
+const inOrder = <T extends { startedAtMs: number }>(recordings: T[]): T[] => [...recordings].sort(byTime);
 
 function titleOf(name: string, startedAtMs: number): string {
   return oneLine(name) || (hasDate(startedAtMs) ? `Transcript ${dayOf(startedAtMs)} ${minuteOf(startedAtMs)}` : UNDATED_TITLE);

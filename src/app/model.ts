@@ -24,7 +24,7 @@ import {
   type WhyNew,
   type WrittenTranscript,
 } from '../core/pipeline';
-import { groupSessions, type Session } from '../core/sessionGrouper';
+import { groupSessions, spanOf, type Session } from '../core/sessionGrouper';
 import { readTranscripts, reconcileFromTranscripts, type StateStore, type TranscriptFile } from '../core/stateStore';
 import { DEFAULT_LINK_POLICY } from '../core/transcript';
 import type { Settings, State } from '../core/types';
@@ -74,7 +74,7 @@ export type TopicView =
       extendable: boolean;
       /** The keys of its recordings that are in the folder. */
       recordings: string[];
-      /** Whether all its recordings are in the folder, so that the whole topic can be transcribed again. */
+      /** Whether all its recordings are in the folder and have their words in this file, so that the whole topic can be transcribed again. */
       complete: boolean;
     };
 
@@ -347,12 +347,15 @@ export class AppModel extends EventTarget {
     state = reconcileFromTranscripts(transcripts, state, Object.fromEntries(recordingFiles.map((r) => [r.name, r])));
     this.statusErrors = [...errors, ...(this.partsError ? [this.partsError] : []), ...this.recordErrors];
     this.listed = recordingFiles;
-    /** The files whose words are in a transcript. A new recording under a reused name is not among them. */
-    const covered = new Set<string>();
+    /**
+     * The transcript that has the words of each file. The microphone can use a file name again, so another transcript
+     * that lists the name can be about an earlier recording.
+     */
+    const covered = new Map<string, string>();
     this.views = groupSessions(recordingFiles, SETTINGS.sessionGapSec).map((session) => {
       const statuses = session.files.map((f) => recordingStatus(f, state.files[f.name]));
       const isDone = (s: (typeof statuses)[number]) => s === 'transcribed' || s === 'incomplete';
-      session.files.forEach((f, i) => isDone(statuses[i]!) && covered.add(f.name));
+      session.files.forEach((f, i) => isDone(statuses[i]!) && covered.set(f.name, state.files[f.name]!.outputFile!));
       const done = statuses.every(isDone);
       return {
         key: recordingKey(session.files),
@@ -363,8 +366,8 @@ export class AppModel extends EventTarget {
     });
     this.transcripts = transcripts.flatMap(({ fileName, title, extendable, sources }) => {
       const names = new Set(sources.map((s) => s.name));
-      const recordings = this.views.filter((v) => v.session.files.some((f) => names.has(f.name) && covered.has(f.name))).map((v) => v.key);
-      const complete = [...names].every((n) => covered.has(n));
+      const recordings = this.views.filter((v) => v.session.files.some((f) => names.has(f.name) && covered.get(f.name) === fileName)).map((v) => v.key);
+      const complete = [...names].every((n) => covered.get(n) === fileName);
       return recordings.length ? [{ kind: 'transcript' as const, id: fileName, title, extendable, recordings, complete, sources: names }] : [];
     });
   }
@@ -393,6 +396,11 @@ export class AppModel extends EventTarget {
     if (history === this.history) return;
     const { drafts } = history;
     const store = drafts !== this.history.drafts && !this.draftsUnreadable;
+    // Without its draft the message of a job that ended would belong to no topic.
+    for (const { id } of this.history.drafts) {
+      const job = this.jobs.get(id);
+      if (job && !isActive(job) && !drafts.some((d) => d.id === id)) this.jobs.delete(id);
+    }
     this.history = history;
     if (store) {
       // One after another, so that the latest change is the one that stays.
@@ -441,7 +449,7 @@ export class AppModel extends EventTarget {
     }
     if (target && this.topicIsLocked(target.id)) return undefined;
     const id = target?.id ?? crypto.randomUUID();
-    const recordings = views.map(({ key, session: s }) => ({ key, startedAtMs: s.startedAtMs, durationSec: (s.endedAtMs - s.startedAtMs) / 1000 }));
+    const recordings = views.map(({ key, session }) => ({ key, ...spanOf(session) }));
     this.change(assign(drafts, recordings, { id, name, extends: to.transcript }));
     return id;
   }

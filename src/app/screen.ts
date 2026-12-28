@@ -2,8 +2,8 @@
 // buttons. No DOM here; the parts of the screen draw it anew after every change.
 
 import { recordingKey } from '../core/partsStore';
-import { hasDate } from '../core/sessionGrouper';
-import { daysOf, type Day } from './lanes';
+import { byTime, spanOf } from '../core/sessionGrouper';
+import { canFold, daysOf, type Day } from './lanes';
 import type { AppModel, Job, RecordingView, Unsaved } from './model';
 import { Letters, overview, type Topic } from './overview';
 import { Player } from './player';
@@ -11,7 +11,7 @@ import { collect, include, isCollected, keepOnly, NOTHING, range, release, toggl
 import { plural } from './texts';
 import { isShort, suggestGroups } from './topics';
 
-export const secondsOf = ({ session: s }: RecordingView) => (s.endedAtMs - s.startedAtMs) / 1000;
+export const secondsOf = ({ session }: RecordingView) => spanOf(session).durationSec;
 const isActive = (job: Job | undefined) => job?.state === 'queued' || job?.state === 'running';
 
 /** What gets the focus after the next drawing: the name field, or the bar itself. */
@@ -41,6 +41,8 @@ export class Screen {
   days: Day<RecordingView>[] = [];
   /** Set while a press waits for its job; every other action of the user ends the wait. */
   private following?: object;
+  /** The stretch that Shift and the arrow keys are drawing: the selection before it, where it ends, and what it made. */
+  private stretch?: { before: Selection; end: string; made: Selection };
   private byKey = new Map<string, RecordingView>();
   private readonly letters = new Letters();
 
@@ -83,8 +85,7 @@ export class Screen {
 
   /** The selected recordings by time, those without a date last. */
   get selected(): RecordingView[] {
-    const order = this.days.flatMap((d) => d.recordings).filter((r) => this.selection.keys.has(r.key));
-    return order.sort((a, b) => Number(hasDate(b.session.startedAtMs)) - Number(hasDate(a.session.startedAtMs)) || a.session.startedAtMs - b.session.startedAtMs);
+    return this.recordings.filter((r) => this.selection.keys.has(r.key)).sort((a, b) => byTime(a.session, b.session));
   }
 
   // The selection
@@ -105,19 +106,25 @@ export class Screen {
       const topic = this.topicOfJob(this.model.jobOf(key)!.id);
       return topic && this.openIt(topic);
     }
-    if (shift && this.selection.anchor !== undefined) {
-      const order = [...this.days].reverse().flatMap((d) => d.recordings);
-      return this.select(range(this.selection, order.map(this.candidate), key));
-    }
+    if (shift && this.selection.anchor !== undefined) return this.select(range(this.selection, this.inSight, key));
     this.select(toggle(this.selection, key));
   }
 
   /** Selects from one recording to another, with the keyboard. */
   extend(from: string, to: string) {
-    if (this.model.isLocked(from) || this.model.isLocked(to)) return;
-    if (!this.selection.keys.has(from)) this.press(from);
-    this.selection = { ...this.selection, anchor: from };
-    this.press(to, true);
+    // Any other change of the selection ends the stretch.
+    const goesOn = this.stretch?.end === from && this.stretch.made === this.selection;
+    if (!goesOn && this.model.isLocked(from)) return;
+    if (!goesOn && !this.selection.keys.has(from)) this.press(from);
+    const before = goesOn ? this.stretch!.before : { ...this.selection, anchor: from };
+    this.lastKey = to;
+    this.select(range(before, this.inSight, to));
+    this.stretch = { before, end: to, made: this.selection };
+  }
+
+  /** The recordings from the earliest day to the latest, without those of folded days. */
+  private get inSight(): Candidate[] {
+    return this.days.filter((d) => !this.isFolded(d)).reverse().flatMap((d) => d.recordings.map(this.candidate));
   }
 
   focusBar(focus: Focus) {
@@ -192,8 +199,9 @@ export class Screen {
   }
 
   /**
-   * Jobs that no topic and not the bar shows, because the transcript they were to replace has left the folder. They cost
-   * money, so they stay in sight. Not one that lacks a folder or the key: its id is its recordings, and nothing ran.
+   * Jobs that neither a topic nor the bar shows, because the transcript they were to replace has left the folder. They
+   * cost money, so the screen lists them on their own. A job that failed because a folder or the key is missing is not
+   * among them: it sent nothing. Its id is the keys of its recordings.
    */
   get homelessJobs(): [string, Job][] {
     const inBar = this.selectionJob?.[0];
@@ -274,6 +282,13 @@ export class Screen {
     if (id !== undefined) this.openIt(topic, 'bar', `${plural(keys.length, 'recording')} added to topic ${topic.letter}`);
   }
 
+  /** The finished topic that the selected recordings, and no others, are to be added to. */
+  get extending(): Topic | undefined {
+    const { keys } = this.selection;
+    const topic = this.topics.find((t) => t.draft?.draft.recordings.length === keys.size && t.draft.draft.recordings.every((r) => keys.has(r.key)));
+    return topic?.draft!.draft.extends === undefined ? undefined : topic;
+  }
+
   /** The selected recordings that a topic would lose: those that are not in its file. */
   get inDrafts(): string[] {
     return this.selected.filter((r) => r.draft !== undefined).map((r) => r.key);
@@ -281,7 +296,6 @@ export class Screen {
 
   takeOut(keys: string[]) {
     this.model.unassign(keys);
-    this.focus = 'bar';
     this.changed(`${plural(keys.length, 'recording')} taken out`);
   }
 
@@ -318,6 +332,15 @@ export class Screen {
     this.lastKey = key;
     const audio = this.model.audioOf(key);
     if (audio) void this.player.press(key, audio);
+  }
+
+  /** A topic must stay in sight, so its day is not folded. */
+  isFoldable(day: Day<RecordingView>): boolean {
+    return canFold(day) && !day.recordings.some((r) => this.topicOf.has(r.key));
+  }
+
+  isFolded(day: Day<RecordingView>): boolean {
+    return this.isFoldable(day) && !this.unfolded.has(day.id);
   }
 
   fold(day: Day<RecordingView>, folded: boolean) {

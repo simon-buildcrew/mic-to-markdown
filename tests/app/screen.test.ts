@@ -2,6 +2,7 @@ import 'fake-indexeddb/auto';
 import { expect, it, vi } from 'vitest';
 import { AppModel } from '../../src/app/model';
 import { Screen } from '../../src/app/screen';
+import { statusOf } from '../../src/app/topic-list';
 import { topicStore } from '../../src/app/topicStore';
 import { PartsStore } from '../../src/core/partsStore';
 import type { State } from '../../src/core/types';
@@ -16,12 +17,12 @@ const answer = () =>
 let dbs = 0;
 
 /** Three recordings, and the screen without its drawing. `hold` keeps the next jobs running. */
-async function setup() {
+async function setup(more: Tree = {}) {
   let state: State | null = null;
   let hold = false;
   let key = 'key';
   const now = () => new Date('2026-12-28T10:00:00Z');
-  const tree: Tree = Object.fromEntries(NAMES.map((n) => [n, wav(n)]));
+  const tree: Tree = { ...Object.fromEntries(NAMES.map((n) => [n, wav(n)])), ...more };
   const model = new AppModel({
     encode: async (_, signal) => {
       if (hold) await new Promise((_, no) => signal!.addEventListener('abort', () => no(signal!.reason)));
@@ -132,4 +133,72 @@ it('offers no topic whose file already lists a file of the same name, and says s
   t.screen.clear();
   t.screen.press(t.c);
   expect([t.screen.targets.length, t.screen.refusing.length]).toEqual([1, 0]);
+});
+
+it('warns when a recording of a finished topic has a file that is not transcribed', async () => {
+  const t = await setup();
+  await t.transcribe(t.a);
+  expect(statusOf(t.screen, t.screen.topics[0]!).text).toBe('Transcribed, parts missing');
+  // It starts when the first file ends, so the two are one recording.
+  t.tree['audio_261227_090140_orig.wav'] = wav('audio_261227_090140_orig.wav');
+  await t.model.scan();
+  expect(t.model.recordings.map((r) => r.session.files.length)).toEqual([1, 1, 2]);
+  expect(statusOf(t.screen, t.screen.topics[0]!)).toEqual({ text: 'Not transcribed completely', tone: 'notes' });
+});
+
+const SHORT = 'audio_261227_100000_orig.wav';
+const selected = (s: Screen) => s.selected.map((r) => r.session.id.slice(-5));
+
+it('extends the selection by keyboard as a stretch, which leaves out short recordings and shrinks again', async () => {
+  const t = await setup({ [SHORT]: wav(SHORT, 2) });
+  const short = t.model.recordings.find((r) => r.session.files[0]!.name === SHORT)!.key;
+  t.screen.unfolded.add('2026-12-27');
+  t.screen.extend(t.a, short);
+  expect(selected(t.screen)).toEqual(['09-00', '10-00']);
+  t.screen.extend(short, t.b);
+  expect(selected(t.screen)).toEqual(['09-00', '12-00']);
+  expect(t.screen.leftOut.short).toEqual([short]);
+  t.screen.extend(t.b, t.c);
+  expect(selected(t.screen)).toEqual(['09-00', '12-00', '15-00']);
+  t.screen.extend(t.c, t.b);
+  expect(selected(t.screen)).toEqual(['09-00', '12-00']);
+});
+
+it('starts a new stretch after the selection was cleared', async () => {
+  const t = await setup();
+  t.screen.unfolded.add('2026-12-27');
+  t.screen.extend(t.a, t.b);
+  t.screen.clear();
+  t.screen.extend(t.b, t.c);
+  expect(selected(t.screen)).toEqual(['12-00', '15-00']);
+});
+
+it('does not select recordings of a folded day with Shift', async () => {
+  const folded = ['audio_261226_090000_orig.wav', 'audio_261226_100000_orig.wav'];
+  const early = 'audio_261225_090000_orig.wav';
+  const t = await setup({ ...Object.fromEntries(folded.map((n) => [n, wav(n, 60)])), [early]: wav(early, 200) });
+  const first = t.model.recordings.find((r) => r.session.files[0]!.name === early)!.key;
+  t.screen.unfolded.add('2026-12-27');
+  t.screen.press(first);
+  t.screen.press(t.a, true);
+  expect(t.screen.selected.map((r) => r.session.id)).toEqual(['2026-12-25_09-00', '2026-12-27_09-00']);
+  t.screen.clear();
+  t.screen.unfolded.add('2026-12-26');
+  t.screen.press(first);
+  t.screen.press(t.a, true);
+  expect(t.screen.selected).toHaveLength(4);
+});
+
+it('knows when the selection is what a finished topic is to be extended with, which takes no name', async () => {
+  const t = await setup();
+  await t.transcribe(t.a);
+  t.screen.clear();
+  t.screen.press(t.b);
+  expect(t.screen.extending).toBeUndefined();
+  t.screen.addTo(t.screen.targets[0]!);
+  t.screen.clear();
+  t.screen.press(t.b);
+  expect(t.screen.extending?.letter).toBe('A');
+  t.screen.press(t.c);
+  expect(t.screen.extending).toBeUndefined();
 });

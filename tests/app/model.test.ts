@@ -1237,3 +1237,45 @@ it('shows a topic without a gap while it goes from a draft to its file', async (
   await done(t.model, MORNING);
   expect([...seen]).toEqual(['draft', 'transcript']);
 });
+
+describe('a file name that the microphone used again', () => {
+  it('does not put the new recording into the transcript of the old one', async () => {
+    const t = await setup();
+    await start(t.model, MORNING);
+    await done(t.model, MORNING);
+    t.tree[FILE] = wav(FILE, 90);
+    await t.model.scan();
+    await start(t.model, MORNING);
+    await vi.waitFor(() => expect(jobOf(t.model, MORNING)?.state).toBe('exists'));
+    await confirm(t.model, MORNING);
+    await vi.waitFor(() => expect(jobOf(t.model, MORNING)?.state).toBe('done'));
+    const newer = t.model.recordings.find((r) => r.session.id === MORNING)!.outputFile!;
+    expect([newer === TRANSCRIPT, t.workspace.files.has(TRANSCRIPT)]).toEqual([false, true]);
+    expect(t.model.topics.map((x) => x.id)).toEqual([newer]);
+  });
+
+  it('does not offer to transcribe a topic again as a whole when one of its recordings is in a newer file', async () => {
+    const t = await setup();
+    await t.model.transcribeRecordings([keyOf(t.model, MORNING), keyOf(t.model, NOON)], 'Both');
+    await done(t.model, MORNING);
+    const old = t.model.topics[0]!;
+    expect(old).toMatchObject({ complete: true });
+    t.tree[FILE] = wav(FILE, 90);
+    await t.model.scan();
+    await start(t.model, MORNING);
+    await vi.waitFor(() => expect(jobOf(t.model, MORNING)?.state).toBe('exists'));
+    await confirm(t.model, MORNING);
+    await vi.waitFor(() => expect(jobOf(t.model, MORNING)?.state).toBe('done'));
+    expect(t.model.topics.find((x) => x.id === old.id)).toMatchObject({ recordings: [keyOf(t.model, NOON)], complete: false });
+  });
+});
+
+it.each(['discard', 'unassign'] as const)('forgets the failure of a draft that is gone (%s)', async (how) => {
+  const t = await setup({ encode: async () => Promise.reject(new Error('broken')) });
+  const id = t.model.assign([keyOf(t.model, MORNING)])!;
+  await t.model.transcribe(id);
+  await vi.waitFor(() => expect(t.model.jobs.get(id)?.state).toBe('failed'));
+  if (how === 'discard') t.model.discard(id);
+  else t.model.unassign([keyOf(t.model, MORNING)]);
+  expect(t.model.jobs.size).toBe(0);
+});

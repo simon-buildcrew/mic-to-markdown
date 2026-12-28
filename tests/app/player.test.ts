@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { audible, partsOf } from '../../src/app/player';
 import type { RecordingInput } from '../../src/core/pipeline';
-import { chunkBlob, parseWavHeader } from '../../src/core/wavHeader';
+import { parseWavHeader } from '../../src/core/wavHeader';
 import { buildWav } from '../fixtures/wav';
 
 const RATE = 8000;
@@ -58,16 +58,5 @@ describe('partsOf', () => {
   it('cuts a recording into stretches of ten seconds that go on across its files', () => {
     const recording: RecordingInput = { files: [file('a.wav', 15), file('b.wav', 8)] };
     expect(partsOf(recording).map((p) => [p.durationSec, p.ranges.map((r) => r.name)])).toEqual([[10, ['a.wav']], [10, ['a.wav', 'b.wav']], [3, ['b.wav']]]);
-  });
-
-  it('reads only the ten seconds it plays', async () => {
-    const recording: RecordingInput = { files: [file('a.wav', 1000)] };
-    const { blob } = recording.files[0]!;
-    const slice = vi.spyOn(blob, 'slice');
-    const whole = vi.spyOn(blob, 'arrayBuffer');
-    const wav = await chunkBlob(new Map([['a.wav', blob]]), partsOf(recording)[1]!).arrayBuffer();
-    expect(wav.byteLength).toBe(44 + 10 * 100 * 4);
-    expect(slice.mock.calls).toEqual([[44 + 4000, 44 + 8000]]);
-    expect(whole).not.toHaveBeenCalled();
   });
 });

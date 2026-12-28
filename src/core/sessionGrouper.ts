@@ -50,6 +50,12 @@ export function nameTimestampMs(name: string): number | null {
 /** False for a time before 2020, which means that the microphone's clock was not set. */
 export const hasDate = (ms: number) => new Date(ms).getFullYear() >= 2020;
 
+/** Sorts by time. A recording without a date comes last, since the time it carries is false. */
+export const byTime = (a: { startedAtMs: number }, b: { startedAtMs: number }) => Number(hasDate(b.startedAtMs)) - Number(hasDate(a.startedAtMs)) || a.startedAtMs - b.startedAtMs;
+
+/** When a recording started and how long it is. */
+export const spanOf = ({ startedAtMs, endedAtMs }: { startedAtMs: number; endedAtMs: number }) => ({ startedAtMs, durationSec: (endedAtMs - startedAtMs) / 1000 });
+
 function place(file: RecordingFile): PlacedFile {
   const durationMs = file.durationSec * 1000;
   const startedAtMs = nameTimestampMs(file.name) ?? file.lastModifiedMs - durationMs;

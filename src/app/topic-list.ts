@@ -38,6 +38,8 @@ export function whenText(recordings: { startedAtMs: number; durationSec: number 
 export function statusOf(s: Screen, t: Topic): { text: string; tone: string } {
   const added = t.recordings.filter((r) => r.isNew).length;
   if (!t.transcript) return { text: STATUS.pending, tone: 'pending' };
+  // A recording can gain a file after it was transcribed.
+  if (t.transcript.recordings.some((k) => s.recording(k)?.status === 'pending')) return { text: 'Not transcribed completely', tone: 'notes' };
   if (added) return { text: `${plural(added, 'recording')} not in the file yet`, tone: 'new' };
   const tone = t.transcript.recordings.some((k) => s.recording(k)?.status === 'notes') ? 'notes' : 'transcribed';
   return { text: STATUS[tone], tone };
@@ -205,7 +207,7 @@ function actions(s: Screen, t: Topic, added: number, hasUnsaved: boolean): Templ
     </div>`;
   }
   const { id, complete } = t.transcript!;
-  if (!complete) return html`<p class="hint">Some of its recordings are not on the microphone, so the topic cannot be transcribed again as a whole.</p>`;
+  if (!complete) return html`<p class="hint">Some of its recordings are not on the microphone, or are in a newer transcript, so the topic cannot be transcribed again as a whole.</p>`;
   return html`<div class="actions"><button ?disabled=${!model.canStart(id)} @click=${start(id)}>Transcribe again</button></div>`;
 }
 
@@ -214,7 +216,7 @@ export function topicList(s: Screen): TemplateResult | typeof nothing {
   if (s.topics.length === 0) return nothing;
   return html`
     <section aria-labelledby="topics">
-      <h2 id="topics">Topics</h2>
+      <h2 id="topics" tabindex="-1">Topics</h2>
       <ul class="topics">
         ${repeat(s.topics, (t) => t.n, (t) =>
           t.n === s.open

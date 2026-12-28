@@ -4,7 +4,7 @@ import { css, html, nothing, type TemplateResult } from 'lit';
 import { keyed } from 'lit/directives/keyed.js';
 import { live } from 'lit/directives/live.js';
 import { lengthText } from '../core/markdown';
-import { overlappingFiles } from '../core/sessionGrouper';
+import { overlappingFiles, spanOf } from '../core/sessionGrouper';
 import type { Topic } from './overview';
 import { playButton, playing } from './playback';
 import { secondsOf, type Screen } from './screen';
@@ -56,10 +56,11 @@ function selection(s: Screen): TemplateResult {
   const selected = s.selected;
   const one = selected.length === 1 ? selected[0] : undefined;
   const again = one && one.status !== 'pending';
-  const spans = selected.map((r) => ({ startedAtMs: r.session.startedAtMs, durationSec: secondsOf(r) }));
+  const spans = selected.map((r) => spanOf(r.session));
   const transcribed = selected.filter((r) => r.status !== 'pending');
   const topic = one && s.topicOf.get(one.key);
   const job = s.selectionJob;
+  const extending = again ? undefined : s.extending;
   const kept = one && model.keptParts(one.key);
   return html`
     <div class="head">
@@ -89,10 +90,10 @@ function selection(s: Screen): TemplateResult {
     ${job?.[1].state === 'exists'
       ? nothing
       : html`<div class="actions main">
-          ${again
+          ${again || extending
             ? nothing
             : html`<label>Name <input id="name" class="name" maxlength="80" autocomplete="off" enterkeyhint="done" placeholder="Optional" .value=${live(s.name)} @input=${(e: Event) => (s.name = (e.target as HTMLInputElement).value)} /></label>`}
-          <button class="primary" ?disabled=${!s.canTranscribeSelection} @click=${() => s.transcribeSelection()}>${again ? 'Transcribe again' : 'Transcribe'}</button>
+          <button class="primary" ?disabled=${!s.canTranscribeSelection} @click=${() => s.transcribeSelection()}>${again ? 'Transcribe again' : extending ? `Transcribe into topic ${extending.letter}` : 'Transcribe'}</button>
           ${again ? nothing : html`<button @click=${() => s.make(selected.map((r) => r.key), s.name)}>Keep as a topic</button>`}
           ${s.inDrafts.length ? html`<button @click=${() => s.takeOut(s.inDrafts)}>Take out of the topic</button>` : nothing}
         </div>`}

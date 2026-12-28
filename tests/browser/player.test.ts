@@ -49,7 +49,29 @@ it('plays a very quiet 32-bit float recording audibly, and falls silent when it 
   expect(heard()).toBeLessThanOrEqual(0.61);
   player.stop();
   expect(player.playing).toBeUndefined();
-  await vi.waitFor(() => expect(heard()).toBe(0));
+  // A suspended context plays nothing and leaves the sound device alone.
+  await vi.waitFor(() => expect(ear!.context.state).toBe('suspended'));
+});
+
+it('leaves the sound device alone after the end of a stretch, and plays again', async () => {
+  const b = tone('b.wav', 1, 0.1);
+  await player.press('b', b);
+  await vi.waitFor(() => expect(ear!.context.state).toBe('suspended'), { timeout: 4000 });
+  await player.press('b', b);
+  await vi.waitFor(() => expect([ear!.context.state, heard() > 0.1]).toEqual(['running', true]));
+});
+
+it('reads only the ten seconds it plays', async () => {
+  const a = tone('a.wav', 60, 0.1);
+  const { blob } = a.files[0]!;
+  const slice = vi.spyOn(blob, 'slice');
+  const whole = vi.spyOn(blob, 'arrayBuffer');
+  await player.press('a', a);
+  await player.press('a', a);
+  expect(player.playing).toEqual({ key: 'a', fromSec: 10, toSec: 20 });
+  const [header, bytes] = [a.files[0]!.header.dataOffset, 10 * 48000 * 4];
+  expect(slice.mock.calls).toEqual([[header, header + bytes], [header + bytes, header + 2 * bytes]]);
+  expect(whole).not.toHaveBeenCalled();
 });
 
 it('plays 24-bit recordings with two channels', async () => {

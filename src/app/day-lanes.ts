@@ -2,8 +2,8 @@
 // space, and frames show which recordings probably belong together.
 
 import { css, html, LitElement, nothing, type TemplateResult } from 'lit';
-import { hasDate, overlappingFiles } from '../core/sessionGrouper';
-import { axis, canFold, clockOf, layoutDay, layoutUndated, stackRows, type Axis, type Block, type Day } from './lanes';
+import { hasDate, overlappingFiles, spanOf } from '../core/sessionGrouper';
+import { axis, clockOf, layoutDay, layoutUndated, stackRows, type Axis, type Block, type Day } from './lanes';
 import type { RecordingView } from './model';
 import type { Topic } from './overview';
 import { secondsOf, type Screen } from './screen';
@@ -48,18 +48,14 @@ export function dayHead(s: Screen, day: Day<RecordingView>, folded: boolean): Te
       ${folded
         ? html`<button class="quiet" aria-label=${`Show all ${recordings.length} recordings, ${name}`} @click=${() => s.fold(day, false)}>Show all ${recordings.length}</button>`
         : html`<button class="quiet" aria-label=${`${s.isDaySelected(day) ? 'Clear day' : 'Select day'}, ${name}`} @click=${() => s.toggleDay(day)}>${s.isDaySelected(day) ? 'Clear day' : 'Select day'}</button>`}
-      ${!folded && isFoldable(s, day) ? html`<button class="quiet" aria-label=${`Hide the recordings, ${name}`} @click=${() => s.fold(day, true)}>Hide</button>` : nothing}
+      ${!folded && s.isFoldable(day) ? html`<button class="quiet" aria-label=${`Hide the recordings, ${name}`} @click=${() => s.fold(day, true)}>Hide</button>` : nothing}
     </div>
   </header>`;
 }
 
-/** A topic must stay in sight, so its day is not folded. */
-const isFoldable = (s: Screen, day: Day<RecordingView>) => canFold(day) && !day.recordings.some((r) => s.topicOf.has(r.key));
-export const isFolded = (s: Screen, day: Day<RecordingView>) => isFoldable(s, day) && !s.unfolded.has(day.id);
-
 /** The button that accepts a suggested group. */
 export function makeButton(s: Screen, group: RecordingView[]): TemplateResult {
-  const spans = group.map((r) => ({ startedAtMs: r.session.startedAtMs, durationSec: secondsOf(r) }));
+  const spans = group.map((r) => spanOf(r.session));
   return html`<button class="outline make" aria-label=${`Make a topic of ${plural(group.length, 'recording')}, ${whenText(spans)}`} @click=${() => s.make(group.map((r) => r.key))}>Make a topic</button>`;
 }
 
@@ -127,7 +123,7 @@ export class DayLanes extends LitElement {
       </div>
       ${this.width
         ? s.days.map((day) => {
-            const folded = isFolded(s, day);
+            const folded = s.isFolded(day);
             const { content, height } = folded ? this.foldedLane(day, hours) : this.lane(day, hours);
             return html`<section class="row day" aria-labelledby=${`day-${day.id}`}>
               ${dayHead(s, day, folded)}
@@ -198,19 +194,19 @@ export class DayLanes extends LitElement {
         : [];
 
     // Under the blocks: a bracket for each topic of the day, and the button of each suggested group.
-    const spanOf = (keys: Set<string>) => {
+    const extentOf = (keys: Set<string>) => {
       const mine = blocks.filter((b) => keys.has(b.key));
       return mine.length ? { x0: Math.min(...mine.map((b) => b.x)), x1: Math.max(...mine.map((b) => b.x + b.w)) } : undefined;
     };
     const topics = s.topics.flatMap((t) => {
-      const span = spanOf(new Set(t.recordings.filter((r) => s.topicOf.get(r.key) === t).map((r) => r.key)));
+      const span = extentOf(new Set(t.recordings.filter((r) => s.topicOf.get(r.key) === t).map((r) => r.key)));
       if (!span) return [];
       const status = shortStatus(s, t);
       const w = Math.min(W, Math.ceil(Math.max(textWidth(t.label, '600 13px') + 30, textWidth(status.text, '12px')) + 16));
       return [{ ...span, w, topic: t, status }];
     });
     const groups = s.groups.flatMap((group) => {
-      const span = spanOf(new Set(group.map((r) => r.key)));
+      const span = extentOf(new Set(group.map((r) => r.key)));
       // A group that goes on after midnight has its button on the day it starts.
       const isStart = recordings.has(group[0]!.key);
       const text = `${plural(group.length, 'recording')}, ${spanText(group.reduce((n, r) => n + secondsOf(r), 0))}`;
@@ -333,7 +329,7 @@ export class DayLanes extends LitElement {
     if (key === undefined || e.ctrlKey || e.metaKey || e.altKey) return;
     const row = day.recordings;
     const i = row.findIndex((r) => r.key === key);
-    const lanes = s.days.filter((d) => !isFolded(s, d));
+    const lanes = s.days.filter((d) => !s.isFolded(d));
     const lane = lanes.indexOf(day);
     let to: { day: Day<RecordingView>; recording: RecordingView } | undefined;
     const inRow = (n: number) => (row[n] ? { day, recording: row[n] } : undefined);

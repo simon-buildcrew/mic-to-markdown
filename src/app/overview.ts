@@ -1,7 +1,7 @@
 // What the screen shows as topics. A draft that adds to a transcript and that transcript are one topic to the user.
 
 import { nameFromTitle } from '../core/markdown';
-import { hasDate } from '../core/sessionGrouper';
+import { byTime, hasDate, spanOf } from '../core/sessionGrouper';
 import type { RecordingView, TopicView } from './model';
 import { dateText, timeText } from './texts';
 
@@ -48,6 +48,8 @@ export class Letters {
       if (n === undefined) {
         n = this.recordings.findIndex((earlier, i) => !inUse.has(i) && earlier.some((k) => keys.includes(k)));
         if (n < 0) n = this.recordings.length;
+        // The id that had the number can come back with an undo, and then needs another one.
+        for (const [other, its] of this.numbers) if (its === n) this.numbers.delete(other);
         this.numbers.set(id, n);
         inUse.add(n);
       }
@@ -59,7 +61,6 @@ export class Letters {
 }
 
 const startText = (ms: number) => (hasDate(ms) ? `${dateText(ms)}, ${timeText(ms)}` : 'Without a date');
-const inOrder = (a: TopicRecordingView, b: TopicRecordingView) => Number(hasDate(b.startedAtMs)) - Number(hasDate(a.startedAtMs)) || a.startedAtMs - b.startedAtMs;
 
 /** The topics, newest first, and the topic of each recording in the folder. */
 export function overview(recordings: RecordingView[], views: TopicView[], letters: Letters): { topics: Topic[]; topicOf: Map<string, Topic> } {
@@ -69,12 +70,9 @@ export function overview(recordings: RecordingView[], views: TopicView[], letter
 
   const make = (transcript: TranscriptView | undefined, draft: DraftView | undefined): Omit<Topic, 'n' | 'letter'> => {
     const missing = new Set(draft?.missing.map((r) => r.key));
-    const written = (transcript?.recordings ?? []).map((key) => {
-      const { startedAtMs, endedAtMs } = byKey.get(key)!.session;
-      return { key, startedAtMs, durationSec: (endedAtMs - startedAtMs) / 1000, isNew: false, isMissing: false };
-    });
+    const written = (transcript?.recordings ?? []).map((key) => ({ key, ...spanOf(byKey.get(key)!.session), isNew: false, isMissing: false }));
     const added = (draft?.draft.recordings ?? []).map((r) => ({ ...r, isNew: true, isMissing: missing.has(r.key) }));
-    const all = [...written, ...added].sort(inOrder);
+    const all = [...written, ...added].sort(byTime);
     const name = transcript ? nameFromTitle(transcript.title) : draft!.draft.name.trim();
     return { name, label: name || startText(all[0]!.startedAtMs), draft, transcript, recordings: all };
   };
@@ -82,7 +80,7 @@ export function overview(recordings: RecordingView[], views: TopicView[], letter
   const made = [
     ...transcripts.map((t) => make(t, drafts.find((d) => d.draft.extends === t.id))),
     ...drafts.filter((d) => !transcripts.some((t) => t.id === d.draft.extends)).map((d) => make(undefined, d)),
-  ].sort((a, b) => inOrder(a.recordings[0]!, b.recordings[0]!));
+  ].sort((a, b) => byTime(a.recordings[0]!, b.recordings[0]!));
   const numbers = letters.assign(made.map((t) => ({ id: t.transcript?.id ?? t.draft!.id, keys: t.recordings.map((r) => r.key) })));
   const topics = made.map((t, i) => ({ ...t, n: numbers[i]!, letter: letterOf(numbers[i]!) }));
 

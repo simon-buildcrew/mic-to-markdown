@@ -3,7 +3,7 @@
 import { css, html, nothing, type TemplateResult } from 'lit';
 import { live } from 'lit/directives/live.js';
 import { hasDate } from '../core/sessionGrouper';
-import { blockLabel, dayHead, isFolded, makeButton } from './day-lanes';
+import { blockLabel, dayHead, makeButton } from './day-lanes';
 import type { Day } from './lanes';
 import type { RecordingView } from './model';
 import type { Topic } from './overview';
@@ -76,7 +76,7 @@ function stretchView(s: Screen, day: Day<RecordingView>, stretch: Stretch): Temp
 export function recordingList(s: Screen): TemplateResult {
   return html`<div class="list">
     ${s.days.map((day) => {
-      const folded = isFolded(s, day);
+      const folded = s.isFolded(day);
       const stretches = folded ? [] : stretchesOf(s, day);
       return html`<section class="day" aria-labelledby=${`day-${day.id}`}>
         ${dayHead(s, day, folded)}

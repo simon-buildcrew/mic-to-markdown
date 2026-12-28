@@ -2,6 +2,7 @@
 
 import { css, html, LitElement, nothing, type TemplateResult } from 'lit';
 import { errorText } from '../core/errorText';
+import { spanOf } from '../core/sessionGrouper';
 import { browserDeps, isSupported, loadKey, pickFolder, reconnectFolder, rememberedFolder, saveKey, ScreenLock, type FolderKind } from './browser';
 import './day-lanes';
 import type { DayLanes } from './day-lanes';
@@ -45,6 +46,8 @@ export class MicApp extends LitElement {
   });
   /** The bar had the focus before the current update. */
   private barHadFocus = false;
+  /** The list of the topics had it. */
+  private topicsHadFocus = false;
 
   override connectedCallback() {
     super.connectedCallback();
@@ -156,7 +159,9 @@ export class MicApp extends LitElement {
   protected override willUpdate() {
     this.view.refresh();
     const bar = this.renderRoot.querySelector('#bar');
-    this.barHadFocus = !!bar?.contains((this.renderRoot as ShadowRoot).activeElement);
+    const { activeElement } = this.renderRoot as ShadowRoot;
+    this.barHadFocus = !!bar?.contains(activeElement);
+    this.topicsHadFocus = !!activeElement?.closest('.topics');
   }
 
   protected override updated() {
@@ -166,7 +171,12 @@ export class MicApp extends LitElement {
     this.barSize.observe(bar);
     const { focus } = this.view;
     this.view.focus = undefined;
-    if (!this.isBarOpen) {
+    if (this.topicsHadFocus && !root.activeElement) {
+      // The focus was on a button that went with its recording or topic.
+      const topics = root.querySelector<HTMLElement>('#topics');
+      if (topics) topics.focus({ preventScroll: true });
+      else this.focusRecordings();
+    } else if (!this.isBarOpen) {
       // The focus was on a button of the bar that is gone.
       if (this.barHadFocus && !bar.contains(root.activeElement)) this.focusRecordings();
     } else if (focus === 'name') {
@@ -268,11 +278,11 @@ export class MicApp extends LitElement {
         ${m.scanError ? html`<p class="error" role="alert">The recordings folder could not be read: ${m.scanError}</p>` : nothing}
         ${[...(m.draftsError ? [m.draftsError] : []), ...m.statusErrors].map((e) => html`<p class="error" role="alert">${e}</p>`)}
         ${s.homelessJobs.map(([id, job]) => {
-          const spans = job.recordings.flatMap((k) => s.recording(k)?.session ?? []).map((x) => ({ startedAtMs: x.startedAtMs, durationSec: (x.endedAtMs - x.startedAtMs) / 1000 }));
+          const spans = job.recordings.flatMap((k) => s.recording(k)?.session ?? []).map(spanOf);
           return html`<div class="card homeless"><h3>${spans.length ? whenText(spans) : id}</h3>${jobView(s, id, job)}</div>`;
         })}
         ${homeless.map(([key, u]) => {
-          const spans = u.transcript.recordings.map((r) => ({ startedAtMs: r.startedAtMs, durationSec: (r.endedAtMs - r.startedAtMs) / 1000 }));
+          const spans = u.transcript.recordings.map(spanOf);
           return html`<div class="card homeless">
             <h3>${whenText(spans)}</h3>
             <p class="hint">${spans.length === 1 ? 'This recording is no longer in a topic or in the folder, or its files have changed.' : 'These recordings are no longer in a topic or in the folder, or their files have changed.'}</p>

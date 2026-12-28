@@ -52,7 +52,7 @@ export class Player extends EventTarget {
   /** The stretch that is playing, in seconds from the start of the recording. */
   playing?: { key: string; fromSec: number; toSec: number };
   error?: { key: string; text: string };
-  /** The recording that was played last, and which of its parts. */
+  /** What the last press played: a recording, and which of its stretches of ten seconds, counted from 0. */
   private last?: { key: string; part: number };
   private context?: AudioContext;
   private source?: AudioBufferSourceNode;
@@ -88,6 +88,7 @@ export class Player extends EventTarget {
     } catch (e) {
       if (press !== this.presses) return;
       this.last = undefined;
+      void this.context?.suspend();
       this.error = { key, text: isGone(e) ? MIC_UNREACHABLE : `This recording cannot be played: ${errorText(e)}` };
     }
     this.dispatchEvent(new Event('change'));
@@ -103,6 +104,8 @@ export class Player extends EventTarget {
     this.presses++;
     this.source?.stop();
     this.source = undefined;
+    // A running context keeps the sound device awake, also in silence.
+    void this.context?.suspend();
     const { playing, error } = this;
     this.playing = this.error = undefined;
     if (playing || error) this.dispatchEvent(new Event('change'));

@@ -53,6 +53,14 @@ describe('the letter of a topic', () => {
     expect(topicOf.get('a')).toMatchObject({ letter: 'B', draft: { id: 'again' } });
   });
 
+  it('is never given twice, also when a topic comes back whose letter went to another one', () => {
+    const letters = new Letters();
+    const lettersOf = (topics: TopicView[]) => overview([view('a', 9), view('b', 12)], topics, letters).topics.map((t) => t.letter).sort();
+    expect(lettersOf([draft('one', [['a', 9], ['b', 12]])])).toEqual(['A']);
+    expect(lettersOf([draft('two', [['a', 9]])])).toEqual(['A']);
+    expect(lettersOf([draft('one', [['b', 12]]), draft('two', [['a', 9]])])).toEqual(['A', 'B']);
+  });
+
   it('goes on after Z', () => {
     const topics = Array.from({ length: 28 }, (_, i) => draft(`d${i}`, [[`k${i}`, 0]]));
     expect(overview([], topics, new Letters()).topics.map((t) => t.letter)).toEqual(expect.arrayContaining(['Z', '27', '28']));

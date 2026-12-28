@@ -45,6 +45,8 @@ async function open(options: Parameters<Browser['newContext']>[0] = { viewport: 
   await button(page, 'Choose recordings folder').click();
   await button(page, 'Choose transcripts folder').click();
   await page.getByRole('heading', { name: /21 Dec/ }).waitFor();
+  // The cards for the folders and the key fold up shortly after, and everything below them moves.
+  await button(page, 'Change').waitFor();
   return page;
 }
 
@@ -83,6 +85,13 @@ const expectTwo = async (page: Page) => {
   const text = (await transcripts(page))[FILE]!;
   expect(text.match(/^Source: .*$/gm)).toEqual(['Source: audio_261221_090000_orig.wav', 'Source: audio_261221_093000_orig.wav']);
 };
+
+/** The name of the element that has the focus. */
+const focusedIn = (page: Page) => page.evaluate(() => {
+  let e = document.activeElement;
+  while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
+  return e?.getAttribute('aria-label') ?? e?.textContent?.trim() ?? '';
+});
 
 const block = (page: Page, time: string) => button(page, new RegExp(`^Mon 21 Dec.*, ${time} to`));
 
@@ -127,11 +136,7 @@ it('does the same by keyboard alone', async () => {
   const press = async (...keys: string[]) => {
     for (const key of keys) await page.keyboard.press(key);
   };
-  const focused = () => page.evaluate(() => {
-    let e = document.activeElement;
-    while (e?.shadowRoot?.activeElement) e = e.shadowRoot.activeElement;
-    return e?.getAttribute('aria-label') ?? e?.textContent?.trim() ?? '';
-  });
+  const focused = () => focusedIn(page);
   const tabTo = async (name: RegExp) => {
     for (let i = 0; i < 60; i++) {
       if (name.test(await focused())) return;
@@ -172,6 +177,20 @@ it('makes a topic of a suggested group with one click, takes a recording out, an
   await button(page, 'Undo').click();
   await button(page, /^Make a topic of 2 recordings/).waitFor();
   expect(await button(page, 'Undo').isDisabled()).toBe(true);
+});
+
+it('keeps the focus among the topics when a button there goes away with its recording or topic', async () => {
+  const page = await open();
+  await button(page, /^Make a topic of 2 recordings/).click();
+  await button(page, 'Close').click();
+  await button(page, 'Take 09:30 out of topic A').focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => button(page, 'Take 09:30 out of topic A').count()).toBe(0);
+  expect(await focusedIn(page)).toBe('Topics');
+  await button(page, 'Dissolve the topic').focus();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => button(page, 'Dissolve the topic').count()).toBe(0);
+  expect(await focusedIn(page)).not.toMatch(/^(|Mic-to-Markdown.*)$/s);
 });
 
 const storedBreak = () =>
