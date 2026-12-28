@@ -21,6 +21,7 @@ import {
   type Progress,
   type RecordingInput,
   type Target,
+  type WhyNew,
   type WrittenTranscript,
 } from '../core/pipeline';
 import { groupSessions, type Session } from '../core/sessionGrouper';
@@ -90,6 +91,8 @@ export interface Job {
   fileName?: string;
   /** Where the words go when the user confirms, with the text that this discards. */
   question?: Target;
+  /** For a question about a new file: why the words cannot go into `fileName`. */
+  whyNew?: WhyNew;
 }
 
 /** A finished transcript that is not in the target folder. */
@@ -457,6 +460,8 @@ export class AppModel extends EventTarget {
     const draft = this.history.drafts.find((d) => d.id === id);
     if (draft) {
       const keys = draft.recordings.map((r) => r.key);
+      // Even a failure here would replace the entry of the job that has the recording, which could then not be cancelled.
+      if (keys.some((k) => this.isLocked(k))) return;
       if (keys.some((k) => !this.view(k))) return this.fail(id, keys, 'A recording of this topic is not on the microphone. Connect it, or remove the recording from the topic.');
       const destination: Target = draft.extends === undefined ? { kind: 'new' } : { kind: 'extend', fileName: draft.extends };
       if (!confirmed) {
@@ -473,7 +478,7 @@ export class AppModel extends EventTarget {
       return this.enqueue({ id, recordings: keys, name: draft.name, draft: id, destination });
     }
     const topic = this.transcripts.find((t) => t.id === id);
-    if (topic?.complete) return this.ask(id, topic.recordings, (files, dir) => openTarget({ kind: 'replaceFile', fileName: id }, files, dir));
+    if (topic?.complete) return this.ask(id, topic.recordings, async (files, dir) => ({ target: await openTarget({ kind: 'replaceFile', fileName: id }, files, dir) }));
   }
 
   /** A transcript now in the folder, other than `except`, that covers a file of these recordings. */
@@ -487,17 +492,17 @@ export class AppModel extends EventTarget {
   }
 
   /** Asks before recordings are transcribed again, because that costs money and can discard edits. */
-  private async ask(fileName: string, keys: string[], place: (files: { name: string }[], dir: DirHandle) => Promise<Target>): Promise<void> {
+  private async ask(fileName: string, keys: string[], place: (files: { name: string }[], dir: DirHandle) => Promise<{ target: Target; whyNew?: WhyNew }>): Promise<void> {
     const blocked = () => this.topicIsLocked(fileName) || keys.some((k) => this.isLocked(k) || this.isSaving(k));
     if (blocked() || !this.ready(fileName, keys)) return;
     const files = keys.flatMap((k) => this.view(k)!.session.files);
     try {
       let workspace: DirHandle;
-      let question: Target;
+      let found: { target: Target; whyNew?: WhyNew };
       // Asked again when another folder was chosen meanwhile, because the answer is about the old one.
-      do question = await place(files, (workspace = this.workspace!));
+      do found = await place(files, (workspace = this.workspace!));
       while (workspace !== this.workspace);
-      if (!blocked()) this.setJob(fileName, { state: 'exists', recordings: keys, fileName, question });
+      if (!blocked()) this.setJob(fileName, { state: 'exists', recordings: keys, fileName, question: found.target, whyNew: found.whyNew });
     } catch (e) {
       if (!blocked()) this.fail(fileName, keys, errorText(e));
     }
@@ -509,7 +514,9 @@ export class AppModel extends EventTarget {
     if (job?.state !== 'exists' || job.recordings.some((k) => this.isLocked(k) || this.isSaving(k))) return;
     if (!this.ready(id, job.recordings)) return;
     const { drafts } = this.history;
-    if (drafts.some((d) => d.id === id)) return this.start(id, true);
+    const asked = drafts.find((d) => d.id === id);
+    // The answer covers only the recordings that the question was about.
+    if (asked) return this.start(id, asked.recordings.map((r) => r.key).join() === job.recordings.join());
     if (job.question!.kind === 'new') {
       const draft = this.assign(job.recordings);
       return draft === undefined ? undefined : this.start(draft, true);
@@ -662,7 +669,8 @@ export class AppModel extends EventTarget {
     const files = new Set(t.recordings.flatMap((r) => r.files.map(fileKey)));
     for (const [key, u] of this.unsaved) if (u.transcript.recordings.every((r) => r.files.every((f) => files.has(fileKey(f))))) this.unsaved.delete(key);
     if (draft !== undefined) this.setHistory(written(this.history, draft, keys, fileName));
-    await recordTranscript(t, file, SETTINGS, store, this.deps.now()).catch((e: unknown) =>
+    const followed = store === this.store ? this.views.filter((v) => v.outputFile === fileName).flatMap((v) => v.session.files.map((f) => f.name)) : [];
+    await recordTranscript(t, file, SETTINGS, store, this.deps.now(), followed).catch((e: unknown) =>
       this.recordErrors.push(`${fileName} was written, but its status could not be recorded: ${errorText(e)}`),
     );
     // Parts that cannot be deleted go after 30 days.

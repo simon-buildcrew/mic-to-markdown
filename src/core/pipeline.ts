@@ -566,18 +566,33 @@ export async function openTarget(want: Destination, files: { name: string }[], d
 }
 
 /**
- * How a recording with these files that is transcribed again can take its place in a transcript: in its section, or,
- * when the file covers nothing else, in the place of the whole file. Otherwise the new words need a file of their own.
+ * Why a recording that is transcribed again cannot take its place in the transcript that covered it: the transcript
+ * is not in the folder, no longer covers the recording, or has it together with something that must stay.
  */
-export async function replacementFor(fileName: string, files: { name: string }[], dir: DirHandle): Promise<Target> {
+export type WhyNew = 'absent' | 'dropped' | 'shared';
+
+/**
+ * How a recording with these files that is transcribed again can take its place in a transcript: in its section, or,
+ * when the file covers nothing else, in the place of the whole file. Otherwise the new words need a file of their
+ * own, and `whyNew` is set.
+ */
+export async function replacementFor(fileName: string, files: { name: string }[], dir: DirHandle): Promise<{ target: Target; whyNew?: WhyNew }> {
   for (const kind of ['replaceSection', 'replaceFile'] as const) {
     try {
-      return await openTarget({ kind, fileName }, files, dir);
+      return { target: await openTarget({ kind, fileName }, files, dir) };
     } catch (e) {
       if (!(e instanceof NotExtendableError)) throw e;
     }
   }
-  return { kind: 'new' };
+  const target: Target = { kind: 'new' };
+  try {
+    const text = await readExactly(dir, fileName);
+    const covers = text === null || parseTranscript(text).sources.some((s) => files.some((f) => f.name === s.name));
+    return { target, whyNew: covers ? 'shared' : 'dropped' };
+  } catch (e) {
+    if (isNotFound(e)) return { target, whyNew: 'absent' };
+    throw e;
+  }
 }
 
 function textFor({ target, recordings, ...topic }: FinishedTranscript, old: string): string {
@@ -620,12 +635,21 @@ export async function writeTranscript(finished: FinishedTranscript, dir: DirHand
   return { fileName, sources: parseTranscript(text).sources.map((s) => s.name) };
 }
 
-/** Marks the new recordings of a transcript as transcribed. Call it only once the transcript is written. */
-export async function recordTranscript(finished: FinishedTranscript, written: WrittenTranscript, settings: Settings, store: StateStore, at: Date): Promise<void> {
+/**
+ * Marks the new recordings of a transcript as transcribed. Call it only once the transcript is written.
+ *
+ * `followed` are the files whose records followed this transcript when it was renamed. They get its name now, since a
+ * record no longer follows a transcript once the state has a session of it.
+ */
+export async function recordTranscript(finished: FinishedTranscript, written: WrittenTranscript, settings: Settings, store: StateStore, at: Date, followed: string[] = []): Promise<void> {
   const { fileName, sources } = written;
   const now = at.toISOString();
   const state: State = (await store.read()) ?? { schemaVersion: 1, updatedAt: now, settings, files: {}, sessions: {} };
   const id = fileName.replace(/_transkript\.md$/, '');
+  for (const name of followed) {
+    const rec = state.files[name];
+    if (rec?.status === 'transcribed' && sources.includes(name)) state.files[name] = { ...rec, sessionId: id, outputFile: fileName };
+  }
   for (const f of finished.recordings.flatMap((r) => r.files)) {
     const prev = state.files[f.name];
     state.files[f.name] = {

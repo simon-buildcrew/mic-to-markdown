@@ -197,7 +197,7 @@ describe('a finished transcript that could not be saved', () => {
     expect(t.state()).toBeNull();
   });
 
-  it('survives another run that fails or is cancelled, a rescan that drops its session, and other folders', async () => {
+  it('survives another run that fails or is cancelled, a rescan that drops its recording, and other folders', async () => {
     let encode: AppDeps['encode'] = async () => new Uint8Array([1]);
     const t = await unsaved({ encode: (w, s) => encode(w, s) });
     const { text } = t.model.asFile(t.key)!;
@@ -306,7 +306,7 @@ describe('a finished transcript that could not be saved', () => {
   });
 });
 
-describe('finished parts of a session', () => {
+describe('finished parts of a recording', () => {
   // 2000 s in chunks of 840 s with 60 s overlap: chunks at 0, 780 and 1560 s.
   const long = () => ({ [FILE]: wav(FILE, 2000) });
   const quota = () =>
@@ -379,7 +379,7 @@ describe('finished parts of a session', () => {
 });
 
 describe('statuses that cannot be read', () => {
-  it('lists the sessions as pending and names the state file, not the recordings folder', async () => {
+  it('lists the recordings as pending and names the state file, not the recordings folder', async () => {
     const store: StateStore = { read: () => Promise.reject(new Error('transcribe-state.json is not valid JSON')), write: async () => {} };
     const t = await setup({ openStore: () => store });
     expect(t.status()).toEqual({ [NOON]: 'pending', [MORNING]: 'pending' });
@@ -387,7 +387,7 @@ describe('statuses that cannot be read', () => {
     expect(t.model.statusErrors).toEqual([expect.stringMatching(/transcribe-state\.json/)]);
   });
 
-  it('lists the sessions with the statuses it has when the transcripts folder is gone', async () => {
+  it('lists the recordings with the statuses it has when the transcripts folder is gone', async () => {
     const t = await setup();
     await start(t.model, MORNING);
     await settled(t.model, MORNING);
@@ -603,7 +603,7 @@ describe('clicks and events at an awkward moment', () => {
     return { ...t, key: [...t.model.unsaved.keys()][0]! };
   }
 
-  it('drops an unsaved transcript once a longer session with all its files is written', async () => {
+  it('drops an unsaved transcript once a longer recording with all its files is written', async () => {
     const t = await withUnsaved();
     const next = 'audio_261227_090142_orig.wav';
     t.tree[next] = wav(next);
@@ -615,7 +615,7 @@ describe('clicks and events at an awkward moment', () => {
     expect(t.model.unsaved.size).toBe(0);
   });
 
-  it('does not start a session whose transcript is just being saved', async () => {
+  it('does not start a recording whose transcript is just being saved', async () => {
     const t = await withUnsaved();
     const idle = () => {};
     let release = idle;
@@ -634,7 +634,7 @@ describe('clicks and events at an awkward moment', () => {
     expect(t.model.unsaved.size).toBe(0);
   });
 
-  it('says that it cannot save a transcript whose session is queued again', async () => {
+  it('says that it cannot save a transcript whose recording is queued again', async () => {
     let release = () => {};
     let block = false;
     const t = await withUnsaved({ encode: async () => (block && (await new Promise<void>((r) => (release = r))), new Uint8Array([1])) });
@@ -652,7 +652,7 @@ describe('clicks and events at an awkward moment', () => {
   });
 });
 
-/** A transcript of today's version, before topics. */
+/** A transcript in the format before topic files. */
 const earlier = (files: string[], body = 'Hello') => `---\ndate: 2026-12-27T09:00:00+01:00\nmodel: m\nsource_files:\n${files.map((f) => `  - ${f}\n`).join('')}---\n\n# Transcript 2026-12-27 09:00\n\n${body}\n`;
 const NOON_FILE = 'audio_261227_120000_orig.wav';
 const done = async (m: AppModel, id: string) => {
@@ -713,6 +713,19 @@ describe('transcribing a recording again', () => {
     expect(t.workspace.files.get('old_transkript.md')).toBe(old);
     expect(t.workspace.files.get(TRANSCRIPT)).toContain('Hello');
     expect(t.model.topics.filter((x) => x.kind === 'draft')).toEqual([]);
+  });
+
+  it.each([
+    ['covers more than this recording', 'shared', (t: FakeDir) => t.files.set('old_transkript.md', earlier([FILE, 'deleted_orig.wav']))],
+    ['is not in the folder', 'absent', (t: FakeDir) => t.files.delete('old_transkript.md')],
+    ['no longer covers the recording', 'dropped', (t: FakeDir) => t.files.set('old_transkript.md', earlier(['x_orig.wav']))],
+  ])('says why it needs a new file when the transcript %s', async (_label, whyNew, change) => {
+    const t = await setup();
+    t.workspace.files.set('old_transkript.md', earlier([FILE]));
+    await t.model.scan();
+    change(t.workspace);
+    await start(t.model, MORNING);
+    expect(jobOf(t.model, MORNING)).toMatchObject({ state: 'exists', fileName: 'old_transkript.md', question: { kind: 'new' }, whyNew });
   });
 
   it('does not overwrite an edit made in the section while it was transcribed again', async () => {
@@ -812,6 +825,19 @@ describe('a transcript that the list does not know about yet', () => {
     expect(t.fetchFn).toHaveBeenCalledTimes(1);
     for (const [name, text] of before) expect(t.workspace.files.get(name)).toBe(text);
     expect(t.workspace.files.size).toBe(before.size + 1);
+  });
+
+  it('names the transcript that cannot be read, and sends nothing', async () => {
+    const t = await setup();
+    t.workspace.files.set('locked_transkript.md', 'x');
+    const open = t.workspace.getFileHandle.bind(t.workspace);
+    t.workspace.getFileHandle = async (name, opts) => {
+      if (name === 'locked_transkript.md') throw new DOMException('no access', 'NotAllowedError');
+      return open(name, opts);
+    };
+    await start(t.model, MORNING);
+    expect(jobOf(t.model, MORNING)).toMatchObject({ state: 'failed', error: expect.stringMatching(/locked_transkript\.md/) });
+    expect(t.fetchFn).not.toHaveBeenCalled();
   });
 
   it('sends nothing when the transcripts folder cannot be read', async () => {
@@ -916,6 +942,39 @@ describe('drafts', () => {
     expect([...t.workspace.files.keys()]).toEqual(['2026-12-27_09-00_kitchen_transkript.md', `${NOON}_transkript.md`]);
   });
 
+  it('cannot start, and leave the other job alone, while one of their recordings is transcribed again', async () => {
+    let encodes = 0;
+    let stop = (_: Error) => {};
+    const t = await setup({ encode: () => (++encodes === 1 ? Promise.resolve(new Uint8Array([1])) : new Promise((_, no) => (stop = no))) });
+    await start(t.model, MORNING);
+    await done(t.model, MORNING);
+    const id = t.model.assign(both(t.model))!;
+    delete t.tree[NOON_FILE];
+    await t.model.scan();
+    await start(t.model, MORNING);
+    await confirm(t.model, MORNING);
+    expect(jobOf(t.model, MORNING)?.state).toBe('running');
+    await t.model.transcribe(id);
+    expect(t.model.jobs.get(id)).toBeUndefined();
+    expect(jobOf(t.model, MORNING)?.state).toBe('running');
+    stop(new Error('stopped'));
+  });
+
+  it('ask again when they were changed after the question', async () => {
+    const t = await setup();
+    t.workspace.files.set('theirs_transkript.md', earlier([FILE]));
+    const id = t.model.assign([keyOf(t.model, MORNING)])!;
+    await t.model.transcribe(id);
+    expect(t.model.jobs.get(id)).toMatchObject({ state: 'exists', recordings: [keyOf(t.model, MORNING)] });
+    t.model.assign([keyOf(t.model, NOON)], { draft: id });
+    await t.model.confirm(id);
+    expect(t.model.jobs.get(id)).toMatchObject({ state: 'exists', recordings: both(t.model) });
+    expect(t.fetchFn).not.toHaveBeenCalled();
+    await t.model.confirm(id);
+    await done(t.model, NOON);
+    expect(t.workspace.files.get(TRANSCRIPT)).toContain('## Recording 2');
+  });
+
   it('cannot start while a recording is not on the microphone, until it is removed', async () => {
     const n = dbs++;
     const t = await setup(databases(n));
@@ -1008,6 +1067,21 @@ describe('adding to a finished topic', () => {
     expect(t.workspace.files.get(TOPIC)).toMatch(/## Recording 2: 2026-12-27, 12:00[^]*R2-S1:\*\* Hello/);
     expect(t.status()).toEqual({ [NOON]: 'transcribed', [MORNING]: 'transcribed' });
     expect(t.workspace.files.size).toBe(1);
+  });
+
+  it('to a renamed file takes the status back from a recording whose section is deleted later', async () => {
+    const t = await setup();
+    await start(t.model, MORNING);
+    await done(t.model, MORNING);
+    t.workspace.files.set('renamed_transkript.md', t.workspace.files.get(TRANSCRIPT)!);
+    t.workspace.files.delete(TRANSCRIPT);
+    await t.model.scan();
+    await t.model.transcribe(t.model.assign([keyOf(t.model, NOON)], { transcript: 'renamed_transkript.md' })!);
+    await done(t.model, NOON);
+    expect(t.model.recordings.map((r) => r.outputFile)).toEqual(['renamed_transkript.md', 'renamed_transkript.md']);
+    t.workspace.files.set('renamed_transkript.md', t.workspace.files.get('renamed_transkript.md')!.replace(`Source: ${FILE}`, ''));
+    await t.model.scan();
+    expect(t.status()).toEqual({ [NOON]: 'transcribed', [MORNING]: 'pending' });
   });
 
   it('is not offered for an earlier transcript, nor for a recording the topic has', async () => {

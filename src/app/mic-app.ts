@@ -44,6 +44,12 @@ const QUESTION: Record<Target['kind'], { text: (fileName: string) => string; yes
   new: { text: (f) => `${f} already lists a file of this recording and stays as it is. The recording is sent again, and the new transcript gets a file of its own.`, yes: 'Transcribe into a new file' },
 };
 
+/** The question about a new file when the transcript that covered the recording does not have it. */
+const WITHOUT_IT = {
+  absent: (f: string) => `${f} is not in the transcripts folder. The recording is sent again into a new file.`,
+  dropped: (f: string) => `${f} no longer has this recording and stays as it is. The recording is sent again into a new file.`,
+};
+
 function retryText(r: NonNullable<Job['retry']>): string {
   if (r.running) return `Attempt ${r.attempt} of ${r.of} is running.`;
   const why = r.status === undefined ? 'No connection to Gemini' : r.status === 429 ? 'Gemini’s request limit is reached' : r.status === 503 ? 'Gemini is busy' : `Gemini answered with error ${r.status}`;
@@ -59,7 +65,10 @@ function keptText({ finished, untilClosed }: ReturnType<AppModel['keptParts']>):
   return `${parts}${untilClosed ? ' only until you close this tab, because the browser could not store them' : ''}. Transcribing again continues from there.`;
 }
 
-/** The handler of a button that answers a question. The second click of a double-click came before it was read. */
+/**
+ * The handler of a button that answers a question. Ignores the second click of a double-click: it was meant for the
+ * button that stood here before the question appeared.
+ */
 const answer = (run: () => void) => (e: MouseEvent) => {
   if (e.detail < 2) run();
 };
@@ -268,8 +277,9 @@ export class MicApp extends LitElement {
       }
       case 'exists': {
         const { text, yes } = QUESTION[job.question!.kind];
+        const why = job.whyNew && job.whyNew !== 'shared' ? WITHOUT_IT[job.whyNew] : text;
         return html`
-          <p>${text(job.fileName!)}</p>
+          <p>${why(job.fileName!)}</p>
           <div class="actions">
             <button @click=${answer(() => this.model.confirm(id))}>${yes}</button>
             <button @click=${() => this.model.dismiss(id)}>Leave it as it is</button>

@@ -13,7 +13,7 @@ export interface PlacedFile extends RecordingFile {
   endedAtMs: number;
 }
 
-/** Consecutive recording files that become one transcript. */
+/** The files of one recording, which the microphone splits every 30 minutes. The screen and the plan call it a recording. */
 export interface Session {
   /** The local start as YYYY-MM-DD_HH-MM, with _2, _3 … for further sessions starting in the same minute. */
   id: string;
