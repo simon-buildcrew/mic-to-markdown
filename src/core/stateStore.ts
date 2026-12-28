@@ -10,6 +10,7 @@
 
 import { isNotFound, type DirHandle } from './fs';
 import { idbRequest } from './idb';
+import { parseTranscript, type ParsedTranscript } from './markdown';
 import type { FileRecord, SessionRecord, Settings, State } from './types';
 
 export const STATE_FILE = 'transcribe-state.json';
@@ -225,16 +226,6 @@ export function fallbackStore(mic: DirHandle, dbName: string): StateStore {
   };
 }
 
-/** The `source_files` list from a transcript's YAML front matter, as `renderMarkdown` writes it. */
-function sourceFiles(markdown: string): { sources: string[]; model: string | null } {
-  const fm = /^---\n([\s\S]*?)\n---/.exec(markdown);
-  if (!fm) return { sources: [], model: null };
-  const block = /^source_files:\n((?:[ \t]+- .*\n?)*)/m.exec(fm[1]! + '\n');
-  const sources = block ? [...block[1]!.matchAll(/- (.+)/g)].map((m) => m[1]!.trim()) : [];
-  const model = /^model:\s*(.+)$/m.exec(fm[1]!)?.[1]?.trim() ?? null;
-  return { sources, model };
-}
-
 /** What reconciliation needs to know of a recording file on the mic to create its record. */
 export interface MicFileInfo {
   sizeBytes: number;
@@ -242,28 +233,64 @@ export interface MicFileInfo {
   durationSec: number;
 }
 
+/** A transcript in the folder, and what it covers. */
+export interface TranscriptFile extends ParsedTranscript {
+  fileName: string;
+}
+
+/** Reads the transcripts folder. Only `*_transkript.md` files count. */
+export async function readTranscripts(workspace: DirHandle): Promise<TranscriptFile[]> {
+  const found: TranscriptFile[] = [];
+  for await (const fileName of workspace.keys()) {
+    if (!fileName.endsWith('_transkript.md')) continue;
+    found.push({ fileName, ...parseTranscript(await (await (await workspace.getFileHandle(fileName)).getFile()).text()) });
+  }
+  return found;
+}
+
 /**
- * Marks every recording that a transcript in the workspace lists as transcribed. This is how a status arrives
- * that the state file lacks:
+ * Brings the records in line with the transcripts in the folder.
+ *
+ * It marks every recording that a transcript covers as transcribed. This is how a status arrives that the state
+ * file lacks:
  * - a transcript written on another device, which reached this one through the workspace's Git repository,
  *   when that device could not write the mic's state file;
  * - a transcript written just before a crash, when the state write after it never happened.
  *
- * A listed file without a record gets one when `micFiles` names it. A transcript with coverage notes marks its
- * files with a note too, so the cleanup asks before deleting them. Only `*_transkript.md` files are read.
+ * And it takes a status back when the record names a transcript in the folder that no longer covers the recording,
+ * as after its section was deleted, and no other transcript does: otherwise the cleanup would delete a recording whose words are in no file. A
+ * record whose transcript is not in the folder follows another one that covers the recording, as after the file was
+ * renamed. Without one it stays, because the user may have moved the file.
+ *
+ * A covered file without a record gets one when `micFiles` names it. Where the transcript notes missing words, the
+ * record gets a note too, so the cleanup asks before deleting the recording.
  */
-export async function reconcileFromTranscripts(workspace: DirHandle, state: State, micFiles: Record<string, MicFileInfo> = {}): Promise<State> {
+export function reconcileFromTranscripts(transcripts: TranscriptFile[], state: State, micFiles: Record<string, MicFileInfo> = {}): State {
+  const inFolder = new Set(transcripts.map((t) => t.fileName));
+  type Cover = { transcript: TranscriptFile; hasNotes: boolean };
+  const covers = new Map<string, Cover[]>();
+  for (const transcript of transcripts) {
+    for (const { name, hasNotes } of transcript.sources) covers.set(name, [...(covers.get(name) ?? []), { transcript, hasNotes }]);
+  }
   const files = { ...state.files };
-  for await (const name of workspace.keys()) {
-    if (!name.endsWith('_transkript.md')) continue;
-    const text = await (await (await workspace.getFileHandle(name)).getFile()).text();
-    const { sources, model } = sourceFiles(text);
-    const errorMessage = /^> Note \[/m.test(text) ? `${name} has coverage notes; parts of the recording may be missing from it.` : null;
-    for (const src of sources) {
-      const rec = files[src];
-      if (rec && rec.status !== 'transcribed') files[src] = { ...rec, status: 'transcribed', outputFile: name, model, errorMessage };
-      else if (!rec && micFiles[src]) files[src] = { ...micFiles[src], status: 'transcribed', outputFile: name, model, errorMessage };
-    }
+  const mark = (rec: MicFileInfo, covering: Cover[]): FileRecord => {
+    // Of several transcripts, one that has all the words.
+    const { transcript: t, hasNotes } = covering.find((c) => !c.hasNotes) ?? covering[0]!;
+    const errorMessage = hasNotes ? `${t.fileName} has coverage notes; parts of the recording may be missing from it.` : null;
+    return { ...rec, status: 'transcribed', outputFile: t.fileName, model: t.model, errorMessage };
+  };
+
+  for (const [name, rec] of Object.entries(files)) {
+    if (rec.status !== 'transcribed' || !rec.outputFile) continue;
+    const covering = covers.get(name);
+    if (covering?.some((c) => c.transcript.fileName === rec.outputFile)) continue;
+    // The transcript was renamed, or another one covers the recording as well.
+    if (covering) files[name] = mark(rec, covering);
+    else if (inFolder.has(rec.outputFile)) files[name] = { ...rec, status: 'pending', sessionId: null, transcribedAt: null, outputFile: null, model: null, errorMessage: null };
+  }
+  for (const [name, covering] of covers) {
+    const rec = files[name] ?? micFiles[name];
+    if (rec && files[name]?.status !== 'transcribed') files[name] = mark(rec, covering);
   }
   return { ...state, files };
 }

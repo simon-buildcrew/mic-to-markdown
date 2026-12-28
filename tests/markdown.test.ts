@@ -75,7 +75,7 @@ describe('renderMarkdown', () => {
 
 describe('renderMarkdown and reconcileFromTranscripts', () => {
   it('lets the workspace reconciliation read back exactly the source files a rendered transcript lists', async () => {
-    const { reconcileFromTranscripts } = await import('../src/core/stateStore');
+    const { readTranscripts, reconcileFromTranscripts } = await import('../src/core/stateStore');
     const { FakeDir } = await import('./fixtures/fakeDir');
     const md = renderMarkdown(session, [w('S1', 1, 'a')], {
       model: 'gemini-transcribe-1',
@@ -91,7 +91,7 @@ describe('renderMarkdown and reconcileFromTranscripts', () => {
       files: Object.fromEntries([...session.sourceFiles, 'other_orig.wav'].map((f) => [f, { ...pending }])),
       sessions: {},
     };
-    const out = await reconcileFromTranscripts(new FakeDir({ [md.fileName]: md.text }), state);
+    const out = reconcileFromTranscripts(await readTranscripts(new FakeDir({ [md.fileName]: md.text })), state);
     expect(Object.entries(out.files).map(([k, v]) => [k, v.status])).toEqual([
       [session.sourceFiles[0], 'transcribed'],
       [session.sourceFiles[1], 'transcribed'],

@@ -8,10 +8,12 @@ import {
   StateFileError,
   fallbackStore,
   micFolderStore,
+  readTranscripts,
   reconcileFromTranscripts,
   serializeState,
   validateState,
 } from '../src/core/stateStore';
+import { renderTopic } from '../src/core/markdown';
 import type { State } from '../src/core/types';
 import example from './fixtures/spec-example-state.json';
 import { FakeDir } from './fixtures/fakeDir';
@@ -144,7 +146,7 @@ describe('reconcileFromTranscripts', () => {
       '2026-12-12_10-00_transkript.md': '---\ndate: 2026-12-12T10:00:00+01:00\nmodel: gemini-transcribe-1\nsource_files:\n  - a_orig.wav\n  - b_orig.wav\n---\n\n# Transcript\n',
       'notes.md': '---\nsource_files:\n  - c_orig.wav\n---\n',
     });
-    const out = await reconcileFromTranscripts(workspace, state);
+    const out = reconcileFromTranscripts(await readTranscripts(workspace), state);
     expect(out.files['a_orig.wav']).toMatchObject({ status: 'transcribed', outputFile: '2026-12-12_10-00_transkript.md', model: 'gemini-transcribe-1' });
     expect(out.files['b_orig.wav']!.status).toBe('transcribed');
     expect(out.files['c_orig.wav']!.status).toBe('pending');
@@ -157,7 +159,7 @@ describe('reconcileFromTranscripts', () => {
       '2026-12-12_10-00_transkript.md': '---\nmodel: gemini-transcribe-1\nsource_files:\n  - a_orig.wav\n  - gone_orig.wav\n---\n\n# Transcript\n',
     });
     const onMic = { 'a_orig.wav': { sizeBytes: 7, lastModifiedMs: 8, durationSec: 9 } };
-    const out = await reconcileFromTranscripts(workspace, state, onMic);
+    const out = reconcileFromTranscripts(await readTranscripts(workspace), state, onMic);
     expect(out.files['a_orig.wav']).toEqual({
       sizeBytes: 7,
       lastModifiedMs: 8,
@@ -177,8 +179,80 @@ describe('reconcileFromTranscripts', () => {
     const workspace = new FakeDir({
       '2026-12-12_10-00_transkript.md': '---\nmodel: m\nsource_files:\n  - a_orig.wav\n---\n\n# Transcript\n\n> Note [00:14:00]: chunk 2 has no words; the transcription may have failed for it.\n',
     });
-    const out = await reconcileFromTranscripts(workspace, state);
+    const out = reconcileFromTranscripts(await readTranscripts(workspace), state);
     expect(out.files['a_orig.wav']).toMatchObject({ status: 'transcribed', errorMessage: expect.stringMatching(/coverage note/) });
+  });
+});
+
+describe('reconcileFromTranscripts with topic files', () => {
+  const recording = (min: number, files: string[], note = false) => ({
+    startedAtMs: new Date(2026, 11, 21, 9, min).getTime(),
+    endedAtMs: new Date(2026, 11, 21, 9, min + 5).getTime(),
+    files: files.map((name) => ({ name })),
+    words: [{ speaker: 'S1', startSec: 1, endSec: 2, text: 'Hello' }],
+    links: [],
+    warnings: note ? [{ atSec: 60, text: 'missing' }] : [],
+  });
+  const FILE = '2026-12-21_09-00_transkript.md';
+  const topic = (...recordings: ReturnType<typeof recording>[]) => renderTopic({ name: '', model: 'm' }, recordings);
+  const done = (outputFile: string, errorMessage: string | null = null) => ({
+    sizeBytes: 1,
+    lastModifiedMs: 0,
+    durationSec: 300,
+    status: 'transcribed' as const,
+    sessionId: 'x',
+    transcribedAt: '2026-12-22T10:00:00.000Z',
+    outputFile,
+    model: 'm',
+    errorMessage,
+  });
+  const run = async (files: State['files'], transcripts: Record<string, string>) =>
+    reconcileFromTranscripts(await readTranscripts(new FakeDir(transcripts)), { ...clone(EXAMPLE), files }).files;
+  const pending = { sizeBytes: 1, lastModifiedMs: 0, durationSec: 300, status: 'pending' as const };
+
+  it('puts a note only on the recording whose section has it', async () => {
+    const out = await run({ 'a.wav': pending, 'b.wav': pending }, { [FILE]: topic(recording(0, ['a.wav']), recording(10, ['b.wav'], true)) });
+    expect(out['a.wav']).toMatchObject({ status: 'transcribed', outputFile: FILE, errorMessage: null });
+    expect(out['b.wav']).toMatchObject({ status: 'transcribed', outputFile: FILE, errorMessage: expect.stringMatching(/coverage notes/) });
+  });
+
+  it('takes the status back when the recording\'s section was deleted', async () => {
+    const both = topic(recording(0, ['a.wav']), recording(10, ['b.wav']));
+    const files = { 'a.wav': done(FILE), 'b.wav': done(FILE) };
+    expect(await run(files, { [FILE]: both })).toEqual(files);
+    const out = await run(files, { [FILE]: both.slice(0, both.indexOf('## Recording 2')) });
+    expect(out['a.wav']).toEqual(files['a.wav']);
+    expect(out['b.wav']).toEqual({ ...pending, sessionId: null, transcribedAt: null, outputFile: null, model: null, errorMessage: null });
+  });
+
+  it('takes the status back when a topic was replaced by a smaller one, or its file is empty', async () => {
+    expect((await run({ 'b.wav': done(FILE) }, { [FILE]: topic(recording(0, ['a.wav'])) }))['b.wav']!.status).toBe('pending');
+    expect((await run({ 'b.wav': done(FILE) }, { [FILE]: '' }))['b.wav']!.status).toBe('pending');
+  });
+
+  it('names another transcript that covers the recording, one without missing words if there is one', async () => {
+    const out = await run(
+      { 'b.wav': done(FILE, 'old note') },
+      { [FILE]: topic(recording(0, ['a.wav'])), 'noted_transkript.md': topic(recording(0, ['b.wav'], true)), 'whole_transkript.md': topic(recording(0, ['b.wav'])) },
+    );
+    expect(out['b.wav']).toMatchObject({ status: 'transcribed', outputFile: 'whole_transkript.md', errorMessage: null });
+  });
+
+  it('keeps the status when the transcript is not in the folder, since it may have been moved', async () => {
+    const files = { 'a.wav': done('moved_transkript.md', 'a note') };
+    expect(await run(files, { [FILE]: topic(recording(0, ['c.wav'])) })).toEqual(files);
+  });
+
+  it('follows a transcript that was renamed', async () => {
+    const out = await run({ 'a.wav': done('old name_transkript.md') }, { [FILE]: topic(recording(0, ['a.wav'])) });
+    expect(out['a.wav']).toEqual(done(FILE));
+  });
+
+  it('puts the note of an earlier transcript on all its files, and keeps their status', async () => {
+    const old = '---\nmodel: m\nsource_files:\n  - a.wav\n  - b.wav\n---\n\n> Note [00:14:00]: missing\n';
+    const out = await run({ 'a.wav': pending, 'b.wav': done('old_transkript.md') }, { 'old_transkript.md': old });
+    expect(out['a.wav']).toMatchObject({ status: 'transcribed', errorMessage: expect.stringMatching(/coverage notes/) });
+    expect(out['b.wav']).toEqual(done('old_transkript.md'));
   });
 });
 

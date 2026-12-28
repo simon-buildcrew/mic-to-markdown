@@ -19,7 +19,7 @@ import {
   type Progress,
 } from '../core/pipeline';
 import { groupSessions, type Session } from '../core/sessionGrouper';
-import { reconcileFromTranscripts, type StateStore } from '../core/stateStore';
+import { readTranscripts, reconcileFromTranscripts, type StateStore } from '../core/stateStore';
 import { DEFAULT_LINK_POLICY } from '../core/transcript';
 import type { Settings, State } from '../core/types';
 import { scanMic, type MicScan, type ScanDir } from './scan';
@@ -236,7 +236,7 @@ export class AppModel extends EventTarget {
       errors.push(`The record of finished transcripts could not be read: ${errorText(e)}`);
     }
     try {
-      if (workspace) state = await reconcileFromTranscripts(workspace, state, Object.fromEntries(recordings.map((r) => [r.name, r])));
+      if (workspace) state = reconcileFromTranscripts(await readTranscripts(workspace), state, Object.fromEntries(recordings.map((r) => [r.name, r])));
     } catch (e) {
       errors.push(`The transcripts folder could not be read: ${errorText(e)}`);
     }
