@@ -4,6 +4,7 @@ import { ffmpegArgs } from '../src/core/ffmpegWorker';
 describe('ffmpegArgs', () => {
   it("is the spec's command, with the given input and output paths", () => {
     expect(ffmpegArgs('/in/chunk.wav', '/out.mp3')).toEqual([
+      '-max_size', '4194304',
       '-i',
       '/in/chunk.wav',
       '-af',

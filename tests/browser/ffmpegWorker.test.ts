@@ -4,27 +4,25 @@
 
 import coreURL from '@ffmpeg/core?url';
 import wasmURL from '@ffmpeg/core/wasm?url';
-import { FFmpeg } from '@ffmpeg/ffmpeg';
+import { FFFSType, FFmpeg } from '@ffmpeg/ffmpeg';
 import { describe, expect, it } from 'vitest';
-import { ChunkEncoder } from '../../src/core/ffmpegWorker';
+import { ChunkEncoder, ffmpegArgs } from '../../src/core/ffmpegWorker';
 import { buildWavHeader } from '../../src/core/wavHeader';
 
 const SR = 48000;
 const SECONDS = 60;
 
-/**
- * 0-20 s a 440 Hz tone peaking at 2.0 (+6 dBFS), 20-40 s the same tone at 0.01 (-40 dBFS), 40-60 s at 0.3.
- * Longer files repeat the pattern.
- */
-function testWav(seconds = SECONDS): Blob {
-  const samples = new Float32Array(SR * seconds);
+/** 0-20 s a 440 Hz tone peaking at 2.0 (+6 dBFS), 20-40 s the same tone at 0.01 (-40 dBFS), 40-60 s at 0.3; again for each further minute. */
+function testWav(minutes = 1): Blob {
+  const samples = new Float32Array(SR * SECONDS);
   for (let i = 0; i < samples.length; i++) {
-    const t = (i / SR) % SECONDS;
+    const t = i / SR;
     const amp = t < 20 ? 2.0 : t < 40 ? 0.01 : 0.3;
     samples[i] = amp * Math.sin(2 * Math.PI * 440 * t);
   }
-  const header = buildWavHeader({ audioFormat: 3, sampleRate: SR, numChannels: 1, bitsPerSample: 32, blockAlign: 4 }, samples.byteLength);
-  return new Blob([header, samples.buffer], { type: 'audio/wav' });
+  const header = buildWavHeader({ audioFormat: 3, sampleRate: SR, numChannels: 1, bitsPerSample: 32, blockAlign: 4 }, samples.byteLength * minutes);
+  const minute = new Blob([samples.buffer]);
+  return new Blob([header, ...Array<Blob>(minutes).fill(minute)], { type: 'audio/wav' });
 }
 
 const rms = (x: Float32Array) => Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length);
@@ -46,6 +44,10 @@ async function decode(mp3: Uint8Array): Promise<{ samples: Float32Array; stream:
   const stream = log.find((l) => /Stream #0:0.*Audio:/.test(l)) ?? '';
   return { samples: new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4), stream };
 }
+
+// The core is private to the encoder; these tests reach into it to compare commands, and to plant what a failed run can
+// leave behind, since no public call produces that state on purpose.
+const coreOf = (e: ChunkEncoder) => (e as unknown as { ff: FFmpeg }).ff;
 
 describe('ChunkEncoder in Chromium', () => {
   it('turns a 32-bit float WAV into a mono 16 kHz MP3 that tames the peaks and lifts the quiet part', async () => {
@@ -82,6 +84,35 @@ describe('ChunkEncoder in Chromium', () => {
     expect(db(rms(quiet) / (0.01 / Math.SQRT2))).toBeGreaterThanOrEqual(15);
   }, 120_000);
 
+  it('reads the recording in few large requests, and the MP3 is the same as with small ones', async () => {
+    // ffmpeg reads the Blob inside its worker, so the counting has to happen there.
+    const reads: number[] = [];
+    const channel = new BroadcastChannel('reads');
+    channel.onmessage = (e: MessageEvent<number>) => void reads.push(e.data);
+    const counting = `{ const channel = new BroadcastChannel('reads'); const read = FileReaderSync.prototype.readAsArrayBuffer;
+      FileReaderSync.prototype.readAsArrayBuffer = function (blob) { channel.postMessage(blob.size); return read.call(this, blob); }; }\n`;
+    const core = URL.createObjectURL(new Blob([counting, await (await fetch(coreURL)).text()], { type: 'text/javascript' }));
+    const encoder = new ChunkEncoder({ coreURL: core, wasmURL: new URL(wasmURL, location.href).href });
+    const wav = testWav();
+    const mp3 = await encoder.encode(wav);
+    const total = () => reads.reduce((sum, n) => sum + n, 0);
+    await expect.poll(total).toBeGreaterThanOrEqual(wav.size);
+    expect(reads.length).toBeLessThanOrEqual(5);
+
+    const ff = coreOf(encoder);
+    await ff.createDir('/in');
+    await ff.mount(FFFSType.WORKERFS, { blobs: [{ name: 'chunk.wav', data: wav }] }, '/in');
+    reads.length = 0;
+    const args = ffmpegArgs('/in/chunk.wav', '/out.mp3');
+    expect(await ff.exec(args.slice(args.indexOf('-i')))).toBe(0);
+    const small = (await ff.readFile('/out.mp3')) as Uint8Array;
+    encoder.terminate();
+    await expect.poll(() => reads.length).toBeGreaterThan(300);
+    channel.close();
+    expect(small.length).toBe(mp3.length);
+    expect(small.every((v, i) => v === mp3[i])).toBe(true);
+  }, 120_000);
+
   it('can encode a second chunk with the same encoder, so the mount is cleaned up between chunks', async () => {
     const encoder = new ChunkEncoder({ coreURL, wasmURL });
     const a = await encoder.encode(testWav());
@@ -92,7 +123,7 @@ describe('ChunkEncoder in Chromium', () => {
 
   it('stops encoding when cancelled, and the same encoder works again afterwards', async () => {
     const encoder = new ChunkEncoder({ coreURL, wasmURL });
-    const long = testWav(600);
+    const long = testWav(40);
     await encoder.encode(testWav()); // loads the core, so the timings below are encoding only
     let t0 = performance.now();
     await encoder.encode(long);
@@ -104,7 +135,7 @@ describe('ChunkEncoder in Chromium', () => {
     t0 = performance.now();
     const running = encoder.encode(long, controller.signal);
     setTimeout(() => controller.abort(), 300);
-    // Compared as a string: a failure message holding the 10-minute MP3 is too large for vitest's browser channel.
+    // Compared as a string: a failure message holding the 40-minute MP3 is too large for vitest's browser channel.
     const outcome = await running.then(
       () => 'finished',
       (e: unknown) => String(e),
@@ -117,10 +148,6 @@ describe('ChunkEncoder in Chromium', () => {
     encoder.terminate();
     expect(mp3.byteLength).toBeGreaterThan(440_000);
   }, 120_000);
-
-  // The core's file system is private to the encoder; these tests reach into it to plant what a failed run
-  // can leave behind, since no public call produces that state on purpose.
-  const coreOf = (e: ChunkEncoder) => (e as unknown as { ff: FFmpeg }).ff;
 
   // ffmpeg.wasm overwrites an existing output file even without -y; this keeps that true for the command.
   it('overwrites an MP3 that an earlier failed run left in the core', async () => {

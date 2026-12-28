@@ -57,7 +57,7 @@ it('runs every step, copies the log without the key, and keeps the log for the n
   await button(test, 'Copy the log').click();
   await test.getByText('Copied.').waitFor();
   const copied = await test.evaluate(() => navigator.clipboard.readText());
-  for (const part of ['browser: Mozilla', 'showDirectoryPicker yes', 'folder "mic"', '19200044 bytes, modified', 'same size and time both times', '2 recordings, 0 left out', 'longest: audio_261221_090000_orig.wav, 1200 s', 'compress part 1 of 2 (840 s', 'compress part 2 of 2 (420 s', 'read it back: ok', 'same text', 'delete it: ok', '1 file chosen'])
+  for (const part of ['browser: Mozilla', 'showDirectoryPicker yes', 'folder "mic"', '19200044 bytes, modified', 'same size and time both times', '2 recordings, 0 left out', 'longest: audio_261221_090000_orig.wav, 1200 s', 'read part 1 in pieces of 4.2 MB: ok', 'compress 840 s of noise made in memory: ok', 'compress part 1 of 2 (840 s', 'compress part 2 of 2 (420 s', 'read it back: ok', 'same text', 'delete it: ok', '1 file chosen'])
     expect(copied).toContain(part);
   expect(copied).toMatch(/compress part 2 of 2 .*: ok, \d+ ms, MP3 of \d/);
   // The headless browser has no screen lock, and the app may be storing ffmpeg at the same time.

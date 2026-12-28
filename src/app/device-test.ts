@@ -4,7 +4,7 @@
 import coreURL from '@ffmpeg/core?url';
 import wasmURL from '@ffmpeg/core/wasm?url';
 import { css, html, LitElement } from 'lit';
-import { ChunkEncoder } from '../core/ffmpegWorker';
+import { ChunkEncoder, READ_BYTES } from '../core/ffmpegWorker';
 import { isNotFound } from '../core/fs';
 import { segmentsOf } from '../core/pipeline';
 import { buildWavHeader, chunkBlob, planChunks } from '../core/wavHeader';
@@ -15,13 +15,31 @@ import { shared } from './styles';
 import { plural } from './texts';
 
 const ENTRIES_LOGGED = 40;
-const READ_BYTES = 16 * 1024 * 1024;
 const CHUNKS_ENCODED = 2;
+const NOISE_SEC = 840;
 const TEST_FILE = 'mic-to-markdown-test.md';
 const TEST_TEXT = 'Written by the device test of Mic-to-Markdown. You can delete this file.\n';
 
 const megabytes = (bytes: number) => `${(bytes / 1e6).toFixed(1)} MB`;
 const fileText = (f: File) => `${f.size} bytes, modified ${f.lastModified} (${new Date(f.lastModified).toLocaleString('sv')})`;
+
+/** Noise like the microphone's recordings, 48 kHz and 32-bit float. One second is repeated, so it needs little memory. */
+function noise(seconds: number): Blob {
+  const second = new Blob([Float32Array.from({ length: 48_000 }, () => (Math.random() - 0.5) / 5)]);
+  const header = buildWavHeader({ audioFormat: 3, sampleRate: 48_000, numChannels: 1, bitsPerSample: 32, blockAlign: 4 }, second.size * seconds);
+  return new Blob([header, ...Array<Blob>(seconds).fill(second)]);
+}
+
+/** Reads all of a file in pieces and returns how many milliseconds each took. */
+async function timePieces(blob: Blob): Promise<number[]> {
+  const times: number[] = [];
+  for (let at = 0; at < blob.size; at += READ_BYTES) {
+    const start = performance.now();
+    await blob.slice(at, at + READ_BYTES).arrayBuffer();
+    times.push(Math.round(performance.now() - start));
+  }
+  return times.sort((a, b) => a - b);
+}
 
 /** Chosen files in the shape of a folder. */
 const asFolder = (files: File[]): ScanDir => ({
@@ -151,17 +169,19 @@ class DeviceTest extends LitElement {
       const lock = await this.log.step('keep the screen on', async () => navigator.wakeLock.request('screen')).catch(() => undefined);
       lock?.addEventListener('release', () => this.log.add('the screen may go off again'));
       try {
-        const bytes = Math.min(READ_BYTES, file.size);
-        await this.log.step(`read ${megabytes(bytes)}`, () => file.slice(0, bytes).arrayBuffer());
+        const chunks = planChunks(segmentsOf({ files: [{ name, blob: file, header, startedAtMs: 0 }] }), SETTINGS.chunkDurationSec, SETTINGS.chunkOverlapSec);
+        const wavOf = (chunk: (typeof chunks)[number]) => chunkBlob(new Map([[name, file]]), chunk);
+        await this.log.step(`read part 1 in pieces of ${megabytes(READ_BYTES)}`, () => timePieces(wavOf(chunks[0]!)), (ms) => `${plural(ms.length, 'piece')}, shortest ${ms[0]} ms, median ${ms[ms.length >> 1]} ms, longest ${ms.at(-1)} ms`);
         // Loaded apart from the encoding, because the core is 32 MB that may still have to be downloaded.
         const download = async () => (await Promise.all([coreURL, wasmURL].map(async (url) => this.fetched(url)))).reduce((sum, b) => sum + b.size, 0);
         // On a first visit the app stores the same file for use without a network, and Chrome can then fail this download.
         await this.log.step('download ffmpeg', download, megabytes).catch(() => this.log.step('download ffmpeg once more', download, megabytes));
         const second = new Blob([buildWavHeader(header, header.sampleRate * header.blockAlign), new Uint8Array(header.sampleRate * header.blockAlign)]);
         await this.log.step('start ffmpeg with one second of silence', () => this.encoder.encode(second));
-        const chunks = planChunks(segmentsOf({ files: [{ name, blob: file, header, startedAtMs: 0 }] }), SETTINGS.chunkDurationSec, SETTINGS.chunkOverlapSec);
+        // Tells the computing from the reading, which the parts below do together.
+        await this.log.step(`compress ${NOISE_SEC} s of noise made in memory`, () => this.encoder.encode(noise(NOISE_SEC)));
         for (const [i, chunk] of chunks.slice(0, CHUNKS_ENCODED).entries()) {
-          const wav = chunkBlob(new Map([[name, file]]), chunk);
+          const wav = wavOf(chunk);
           await this.log.step(`compress part ${i + 1} of ${chunks.length} (${Math.round(chunk.durationSec)} s, ${megabytes(wav.size)})`, () => this.encoder.encode(wav), (mp3) => `MP3 of ${megabytes(mp3.length)}`);
         }
       } finally {
