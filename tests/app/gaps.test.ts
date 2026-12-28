@@ -11,7 +11,7 @@ describe('a note', () => {
   it.each([
     ['refused', false, 'Gemini refused this part.'],
     ['failed', false, 'Gemini did not answer for this part.'],
-    ['capped', false, SILENT],
+    ['capped', false, 'Gemini refused parts near here, so the app stopped asking. Words can be missing.'],
     ['silent', false, SILENT],
     ['silent', true, SILENT],
     ['silentAgain', false, SILENT],

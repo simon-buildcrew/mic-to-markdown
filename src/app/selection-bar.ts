@@ -82,7 +82,7 @@ function selection(s: Screen): TemplateResult {
           </ul>
         </details>`
       : nothing}
-    ${gapsView(s, topic?.transcript?.gaps.filter((g) => g.recording === one!.key) ?? [], true)}
+    ${gapsView(s, one ? s.gapsOf(one) : [], true)}
     ${transcribed.length && !one
       ? html`<p class="warning">${transcribed.length === 1 ? 'One of them is transcribed already. Another topic sends it' : `${transcribed.length} of them are transcribed already. Another topic sends them`} to Google again, and the earlier transcript stays as it is.</p>`
       : nothing}

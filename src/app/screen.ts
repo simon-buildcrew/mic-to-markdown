@@ -4,6 +4,7 @@
 import { recordingKey } from '../core/partsStore';
 import { byTime, spanOf } from '../core/sessionGrouper';
 import { canFold, daysOf, type Day } from './lanes';
+import type { Gap } from './gaps';
 import type { AppModel, Job, RecordingView, Unsaved } from './model';
 import { Letters, overview, type Topic } from './overview';
 import { Player, type Stretch } from './player';
@@ -156,6 +157,12 @@ export class Screen {
   include(keys: string[]) {
     this.focus = 'bar';
     this.select(include(this.selection, keys));
+  }
+
+  /** The gaps of a recording in the transcript that has its words. */
+  gapsOf(r: RecordingView): Gap[] {
+    const topic = this.topics.find((t) => t.transcript !== undefined && t.transcript.id === r.outputFile);
+    return topic?.transcript!.gaps.filter((g) => r.session.files.some((f) => g.files.includes(f.name))) ?? [];
   }
 
   /** Closes the bar. */

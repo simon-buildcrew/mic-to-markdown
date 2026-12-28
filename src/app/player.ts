@@ -1,4 +1,5 @@
-// Plays ten seconds of a recording, so that the user can tell which one it is.
+// Plays a recording ten seconds at a time: from its start, so that the user can tell which one it is, or from a place
+// without words, to hear whether something was said there.
 
 import { errorText } from '../core/errorText';
 import { isGone, MIC_UNREACHABLE } from '../core/fs';
@@ -62,7 +63,8 @@ export function partsOfStretch(recording: RecordingInput, { atSec, lengthSec = I
   // A place at the very end would leave nothing to play.
   const from = Math.min(fromWall(chunk, atSec), Math.max(0, chunk.durationSec - 1));
   const to = Math.min(from + lengthSec, chunk.durationSec);
-  return Array.from({ length: Math.max(1, Math.ceil((to - from) / PART_SEC)) }, (_, i) => subChunk(chunk, from + i * PART_SEC, Math.min(from + (i + 1) * PART_SEC, to)));
+  // Without the tolerance a rounding error could add a part of no length.
+  return Array.from({ length: Math.max(1, Math.ceil((to - from) / PART_SEC - 1e-6)) }, (_, i) => subChunk(chunk, from + i * PART_SEC, Math.min(from + (i + 1) * PART_SEC, to)));
 }
 
 const positionOf = (key: string, stretch?: Stretch) => (stretch ? `${key} ${stretch.atSec}` : key);

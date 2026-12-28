@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { audible, partsOf } from '../../src/app/player';
+import { audible, partsOf, partsOfStretch } from '../../src/app/player';
 import type { RecordingInput } from '../../src/core/pipeline';
 import { parseWavHeader } from '../../src/core/wavHeader';
 import { buildWav } from '../fixtures/wav';
@@ -58,5 +58,28 @@ describe('partsOf', () => {
   it('cuts a recording into stretches of ten seconds that go on across its files', () => {
     const recording: RecordingInput = { files: [file('a.wav', 15), file('b.wav', 8)] };
     expect(partsOf(recording).map((p) => [p.durationSec, p.ranges.map((r) => r.name)])).toEqual([[10, ['a.wav']], [10, ['a.wav', 'b.wav']], [3, ['b.wav']]]);
+  });
+});
+
+describe('partsOfStretch', () => {
+  const file = (name: string, sec: number, startSec: number) => {
+    const bytes = buildWav({ sampleRate: 100, frames: Math.round(sec * 100) });
+    return { name, blob: new Blob([bytes]), header: parseWavHeader(bytes.buffer, bytes.length), startedAtMs: startSec * 1000 };
+  };
+
+  it('finds the place on the clock in the audio, which has no breaks', () => {
+    // On the clock b runs from 25 to 35 s and c from 40 s. Without the breaks, 27 s would be in b's last seconds.
+    const recording: RecordingInput = { files: [file('a.wav', 20, 0), file('b.wav', 10, 25), file('c.wav', 30, 40)] };
+    const [part] = partsOfStretch(recording, { atSec: 27, lengthSec: 5 });
+    expect(part!.ranges.map((r) => [r.name, (r.startByte - 44) / 400, (r.endByte - 44) / 400])).toEqual([['b.wav', 2, 7]]);
+    expect(partsOfStretch(recording, { atSec: 41, lengthSec: 5 })[0]!.ranges.map((r) => r.name)).toEqual(['c.wav']);
+  });
+
+  it('has no empty part at the end, whatever fraction of a second the stretch starts at', () => {
+    for (let i = 0; i < 100; i++) {
+      const recording: RecordingInput = { files: [file('a.wav', 1200 + i / 100, 0), file('b.wav', 1000, 1201 + i / 100)] };
+      const parts = partsOfStretch(recording, { atSec: 1230, lengthSec: 840 });
+      expect([parts.length, parts.at(-1)!.durationSec]).toEqual([84, 10]);
+    }
   });
 });

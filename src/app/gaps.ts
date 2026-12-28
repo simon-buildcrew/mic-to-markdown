@@ -16,7 +16,7 @@ export interface Gap {
 
 /** Why there are no words, in plain words; for a text that the app did not write, the text. */
 export function reasonOf(text: string): string {
-  // By the start: a note about silence can go on to mention that Gemini refused another part.
+  if (text.includes(', not sent again: Gemini refused')) return 'Gemini refused parts near here, so the app stopped asking. Words can be missing.';
   if (text.startsWith('Gemini refused')) return 'Gemini refused this part.';
   if (text.startsWith('Gemini did not answer')) return 'Gemini did not answer for this part.';
   if (/^(?:chunk \d+ has )?no words for the next/.test(text)) return 'Gemini returned no words here. It can be silence.';

@@ -1,4 +1,4 @@
-// The styles that the parts of the screen share. The colours are in index.html.
+// The styles that the parts of the screen share. The colours are in index.html, and those of the device test in device-test.html.
 
 import { css } from 'lit';
 

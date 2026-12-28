@@ -202,3 +202,31 @@ it('knows when the selection is what a finished topic is to be extended with, wh
   t.screen.press(t.c);
   expect(t.screen.extending).toBeUndefined();
 });
+
+/** A finished topic of two recordings, with a line in the second one's section. */
+async function withNote(note: string) {
+  const t = await setup();
+  await t.transcribe(t.a, t.b);
+  const [name, text] = [...t.folder.files][0]!;
+  const second = text.indexOf('## Recording 2');
+  t.folder.files.set(name, text.slice(0, second).replace(/^> Note .*$/gm, '') + text.slice(second).replace(/^> Note .*$/gm, '') + `\n${note}\n`);
+  await t.model.scan();
+  return t;
+}
+
+it('says that a topic has gaps to check also when the recording with the gap has left the folder', async () => {
+  const t = await withNote('> Note [00:00:10]: no words for the next 70 s');
+  delete t.tree[NAMES[1]!];
+  await t.model.scan();
+  expect(t.model.recordings.find((r) => r.key === t.a)!.status).toBe('transcribed');
+  expect(statusOf(t.screen, t.screen.topics[0]!).tone).toBe('notes');
+});
+
+it('lists the gaps of a selected recording also when its line was changed or it is in a draft as well', async () => {
+  const t = await withNote('> Note [later]: listen again');
+  const gaps = (key: string) => t.screen.gapsOf(t.screen.recording(key)!).map((g) => g.reason);
+  expect([gaps(t.a), gaps(t.b)]).toEqual([[], ['listen again']]);
+  t.screen.make([t.b, t.c], 'Again');
+  expect(t.screen.topicOf.get(t.b)!.transcript).toBeUndefined();
+  expect(gaps(t.b)).toEqual(['listen again']);
+});

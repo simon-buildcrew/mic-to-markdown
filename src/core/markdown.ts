@@ -178,7 +178,7 @@ export function renderTopic(topic: TopicMeta, recordings: TopicRecording[]): str
   ].join('\n');
 }
 
-/** A `> Note` line: words are missing at this place. */
+/** A `> Note` line: Gemini gave no words for a stretch from this place on, which can be silence. */
 export interface TranscriptNote {
   /** The recording files it is about. */
   files: string[];

@@ -28,8 +28,9 @@ answer.
 - `parseTranscript` also returns `notes: { files: string[]; atSec?: number; text: string }[]`. `files` are those of the
   `Source:` lines above the note; for a note above all of them, and in an earlier transcript, all files. `atSec` is
   missing when the time was changed into something that is not `hh:mm:ss`.
-- In `src/app/gaps.ts`, `reasonOf(text)` and `lengthOf(text)` read a note. The reason depends on how the text starts,
-  because one kind of note says "no words" and later mentions a refusal:
+- In `src/app/gaps.ts`, `reasonOf(text)` and `lengthOf(text)` read a note. The first that fits counts:
+  - says that a stretch was not sent again after a refusal: "Gemini refused parts near here, so the app stopped asking.
+    Words can be missing."
   - starts with `Gemini refused`: "Gemini refused this part."
   - starts with `Gemini did not answer`: "Gemini did not answer for this part."
   - has `no words for the next`: "Gemini returned no words here. It can be silence."
@@ -68,11 +69,12 @@ Each step is a button, because pickers need a click:
    subfolders (the first 40) with size and modified time, and what the app's own `scanMic` finds. It opens the first
    recording a second time and logs whether size and modified time are the same: the app recognises a recording by them.
 2. **Or choose files.** An `<input type="file" multiple>`, for a phone that does not open the microphone as a folder.
-   Logs the same.
+   Logs the same, without opening a file twice: a chosen file is always the same one.
 3. **Compress a part.** Reads 16 MB of the longest file, loads ffmpeg, then encodes the first two chunks as a real run
    cuts them. Each of the three is timed on its own. Logs whether the screen lock was granted and when it is lost.
 4. **Write a test file.** Picks a folder with `readwrite`, creates `mic-to-markdown-test.md`, writes, closes, reads back
-   and deletes. A file of that name that this page did not write is left alone.
+   and deletes. A file of that name that this page did not write is left alone. In a folder with recordings, or in the
+   one opened in step 1, it writes nothing: that is the microphone.
 
 The log:
 

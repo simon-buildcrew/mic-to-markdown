@@ -135,7 +135,7 @@ function pitch(): number {
   return (bins.indexOf(Math.max(...bins)) * ear!.context.sampleRate) / ear!.fftSize;
 }
 
-it('plays a gap in the second file from its place on the clock, up to its end, and then again', async () => {
+it('plays a gap in the second file ten seconds at a time up to its end, and then again', async () => {
   // 440 Hz for 20 s, a break of 5 s, then 880 Hz: on the clock the gap starts at 27 s, in the audio at 22 s.
   const [a, b] = [tone('a.wav', 20, 0.1), tone('b.wav', 30, 0.1, 880)];
   const both: RecordingInput = { files: [a.files[0]!, { ...b.files[0]!, startedAtMs: 25_000 }] };

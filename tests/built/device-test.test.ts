@@ -22,11 +22,11 @@ afterAll(async () => {
 it('runs every step, copies the log without the key, and keeps the log for the next visit', async () => {
   const context = await browser.newContext({ viewport: { width: 390, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] });
   await context.addInitScript(fakes);
-  // The app's folders are told apart by an id; the test asks without one.
+  // The fake picker takes the folder by its id, and the test page has ids of its own.
   await context.addInitScript(() => {
     const w = window as unknown as { showDirectoryPicker(o: { id?: string; mode: string }): Promise<unknown> };
     const pick = w.showDirectoryPicker;
-    w.showDirectoryPicker = (o) => pick({ ...o, id: o.mode === 'read' ? 'mic' : 'workspace' });
+    w.showDirectoryPicker = (o) => pick({ ...o, id: o.mode === 'read' || (window as unknown as { wrong?: boolean }).wrong ? 'mic' : 'workspace' });
   });
   const page = await context.newPage();
   await page.goto(server.resolvedUrls!.local[0]!);
@@ -37,6 +37,14 @@ it('runs every step, copies the log without the key, and keeps the log for the n
   const finished = (n: number) => expect.poll(async () => (await log()).match(/== finished/g)?.length, { timeout: 40_000 }).toBe(n);
 
   expect(await button(test, 'Compress').isDisabled()).toBe(true);
+  // A folder with recordings can be the microphone, so nothing is written there.
+  await test.evaluate(() => void ((window as unknown as { wrong: boolean }).wrong = true));
+  await button(test, 'Write a test file').click();
+  await finished(1);
+  expect(await log()).toContain('this folder has recordings, so nothing is written there');
+  expect(await test.evaluate(async () => (await (await navigator.storage.getDirectory()).getDirectoryHandle('mic')).getFileHandle('mic-to-markdown-test.md').catch((e: Error) => e.name))).toBe('NotFoundError');
+  await test.evaluate(() => void ((window as unknown as { wrong: boolean }).wrong = false));
+  await button(test, 'Clear').click();
   await button(test, 'Open the microphone').click();
   await finished(1);
   await button(test, 'Compress').click();
@@ -49,7 +57,7 @@ it('runs every step, copies the log without the key, and keeps the log for the n
   await button(test, 'Copy the log').click();
   await test.getByText('Copied.').waitFor();
   const copied = await test.evaluate(() => navigator.clipboard.readText());
-  for (const part of ['browser: Mozilla', 'showDirectoryPicker yes', 'folder "mic"', 'audio_261221_090000_orig.wav: 19200044 bytes, modified', 'same size and time both times', '2 recordings, 0 left out', 'longest: audio_261221_090000_orig.wav, 1200 s', 'compress part 1 of 2 (840 s', 'compress part 2 of 2 (420 s', 'read it back: ok', 'same text', 'delete it: ok', '1 files chosen'])
+  for (const part of ['browser: Mozilla', 'showDirectoryPicker yes', 'folder "mic"', '19200044 bytes, modified', 'same size and time both times', '2 recordings, 0 left out', 'longest: audio_261221_090000_orig.wav, 1200 s', 'compress part 1 of 2 (840 s', 'compress part 2 of 2 (420 s', 'read it back: ok', 'same text', 'delete it: ok', '1 file chosen'])
     expect(copied).toContain(part);
   expect(copied).toMatch(/compress part 2 of 2 .*: ok, \d+ ms, MP3 of \d/);
   // The headless browser has no screen lock, and the app may be storing ffmpeg at the same time.
@@ -59,7 +67,7 @@ it('runs every step, copies the log without the key, and keeps the log for the n
   expect(await test.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
   await test.reload();
-  await expect.poll(async () => (await log()).match(/--- page opened/g)?.length).toBe(2);
+  await expect.poll(async () => (await log()).match(/--- page opened/g)?.length).toBe(1);
   expect(await log()).toContain('compress part 2 of 2');
   await button(test, 'Clear').click();
   expect(await log()).not.toContain('compress');

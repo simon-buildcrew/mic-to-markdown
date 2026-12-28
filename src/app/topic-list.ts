@@ -42,7 +42,8 @@ export function statusOf(s: Screen, t: Topic): { text: string; tone: string } {
   // A recording can gain a file after it was transcribed.
   if (t.transcript.recordings.some((k) => s.recording(k)?.status === 'pending')) return { text: 'Not transcribed completely', tone: 'notes' };
   if (added) return { text: `${plural(added, 'recording')} not in the file yet`, tone: 'new' };
-  const tone = t.transcript.recordings.some((k) => s.recording(k)?.status === 'notes') ? 'notes' : 'transcribed';
+  // The gaps include those of recordings that have left the folder.
+  const tone = t.transcript.gaps.length || t.transcript.recordings.some((k) => s.recording(k)?.status === 'notes') ? 'notes' : 'transcribed';
   return { text: STATUS[tone], tone };
 }
 
@@ -135,7 +136,7 @@ export function gapsView(s: Screen, gaps: Gap[], open: boolean): TemplateResult 
     const when = start === undefined || g.atSec === undefined ? g.files.join(', ') : hasDate(start) ? recordingText(start + g.atSec * 1000) : 'Without a date';
     return html`<li>
       ${g.recording !== undefined && g.atSec !== undefined ? playStretch(s, g.recording, { atSec: g.atSec, lengthSec: g.lengthSec }, `the gap at ${clockText(g.atSec)}`) : html`<span></span>`}
-      <span><b>${when}</b>, ${place}${g.lengthSec === undefined ? '' : `, ${spanText(g.lengthSec)} long`}. ${g.reason}${g.recording === undefined && g.atSec !== undefined ? ' It cannot be played, because the recording is not on the microphone or the line is about several.' : ''}</span>
+      <span><b>${when}</b>, ${place}${g.lengthSec === undefined ? '' : `, ${spanText(g.lengthSec)} long`}. ${g.reason}${g.recording === undefined && g.atSec !== undefined ? ' It cannot be played, because no recording on the microphone matches this line.' : ''}</span>
     </li>`;
   };
   return html`<details class="gaps" ?open=${open}>

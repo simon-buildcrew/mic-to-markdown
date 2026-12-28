@@ -5,12 +5,14 @@ import coreURL from '@ffmpeg/core?url';
 import wasmURL from '@ffmpeg/core/wasm?url';
 import { css, html, LitElement } from 'lit';
 import { ChunkEncoder } from '../core/ffmpegWorker';
+import { isNotFound } from '../core/fs';
 import { segmentsOf } from '../core/pipeline';
 import { buildWavHeader, chunkBlob, planChunks } from '../core/wavHeader';
 import { DeviceLog, describeError } from './deviceLog';
 import { SETTINGS } from './model';
 import { scanMic, type MicRecording, type ScanDir } from './scan';
 import { shared } from './styles';
+import { plural } from './texts';
 
 const ENTRIES_LOGGED = 40;
 const READ_BYTES = 16 * 1024 * 1024;
@@ -50,6 +52,7 @@ class DeviceTest extends LitElement {
   private readonly log = new DeviceLog(this.storage(), undefined, () => this.requestUpdate());
   private readonly encoder = new ChunkEncoder({ coreURL, wasmURL });
   private recordings: MicRecording[] = [];
+  private microphone?: FileSystemDirectoryHandle;
   private isBusy = false;
   private copied = '';
 
@@ -86,8 +89,9 @@ class DeviceTest extends LitElement {
 
   private openMicrophone = () =>
     this.run('Open the microphone', async () => {
-      const dir = await this.log.step('folder picker', () => window.showDirectoryPicker({ mode: 'read' }), (d) => `folder "${d.name}"`);
-      await this.look(dir as unknown as ScanDir);
+      const dir = await this.log.step('folder picker', () => window.showDirectoryPicker({ id: 'test-recordings', mode: 'read' }), (d) => `folder "${d.name}"`);
+      this.microphone = dir;
+      await this.look(dir as unknown as ScanDir, true);
     });
 
   private openFiles = (e: Event) => {
@@ -95,13 +99,16 @@ class DeviceTest extends LitElement {
     const files = [...(input.files ?? [])];
     input.value = '';
     return this.run('Choose files', async () => {
-      this.log.add(`${files.length} files chosen`);
-      await this.look(asFolder(files));
+      this.log.add(`${plural(files.length, 'file')} chosen`);
+      await this.look(asFolder(files), false);
     });
   };
 
-  /** Logs what is in a folder, with the browser's own errors, and then what the app makes of it. */
-  private async look(dir: ScanDir) {
+  /**
+   * Logs what is in a folder, with the browser's own errors, and then what the app makes of it. `canReopen`: a file is
+   * opened anew each time, which a chosen file is not.
+   */
+  private async look(dir: ScanDir, canReopen: boolean) {
     let n = 0;
     let first: { path: string; open: () => Promise<File> } | undefined;
     const visit = async (folder: ScanDir, path: string, depth: number): Promise<void> => {
@@ -111,8 +118,7 @@ class DeviceTest extends LitElement {
           if (n <= ENTRIES_LOGGED) this.log.add(`${path}${name}/`);
           if (depth < 3) await visit(entry, `${path}${name}/`, depth + 1).catch((e: unknown) => this.log.add(`${path}${name}/: ${describeError(e)}`));
         } else if (n <= ENTRIES_LOGGED) {
-          const text = await entry.getFile().then(fileText, (e: unknown) => `FAILED, ${describeError(e)}`);
-          this.log.add(`${path}${name}: ${text}`);
+          await this.log.step(`open ${path}${name}`, () => entry.getFile(), fileText).catch(() => {});
           if (/\.wav$/i.test(name)) first ??= { path: path + name, open: () => entry.getFile() };
         }
       }
@@ -121,8 +127,11 @@ class DeviceTest extends LitElement {
     if (first) {
       const { path, open } = first;
       // The app takes a file with another size or time for a new recording, and would transcribe it again.
-      const [a, b] = [await this.log.step(`open ${path}`, open, fileText), await this.log.step('open it again', open, fileText)];
-      this.log.add(a.size === b.size && a.lastModified === b.lastModified ? 'same size and time both times' : 'DIFFERENT size or time');
+      const a = await this.log.step(`open ${path} once more`, open, fileText);
+      if (canReopen) {
+        const b = await this.log.step('and again', open, fileText);
+        this.log.add(a.size === b.size && a.lastModified === b.lastModified ? 'same size and time both times' : 'DIFFERENT size or time');
+      }
       await this.log.step('read its first 64 KB', () => a.slice(0, 65536).arrayBuffer(), (bytes) => `${bytes.byteLength} bytes`);
     }
     const scan = await this.log.step('read all recordings as the app does', () => scanMic(dir), (s) => `${s.recordings.length} recordings, ${s.unreadable.length} left out`);
@@ -145,7 +154,7 @@ class DeviceTest extends LitElement {
         const bytes = Math.min(READ_BYTES, file.size);
         await this.log.step(`read ${megabytes(bytes)}`, () => file.slice(0, bytes).arrayBuffer());
         // Loaded apart from the encoding, because the core is 32 MB that may still have to be downloaded.
-        const download = async () => (await Promise.all([coreURL, wasmURL].map(async (url) => (await fetch(url)).blob()))).reduce((sum, b) => sum + b.size, 0);
+        const download = async () => (await Promise.all([coreURL, wasmURL].map(async (url) => this.fetched(url)))).reduce((sum, b) => sum + b.size, 0);
         // On a first visit the app stores the same file for use without a network, and Chrome can then fail this download.
         await this.log.step('download ffmpeg', download, megabytes).catch(() => this.log.step('download ffmpeg once more', download, megabytes));
         const second = new Blob([buildWavHeader(header, header.sampleRate * header.blockAlign), new Uint8Array(header.sampleRate * header.blockAlign)]);
@@ -161,11 +170,29 @@ class DeviceTest extends LitElement {
       }
     });
 
+  private async fetched(url: string): Promise<Blob> {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.blob();
+  }
+
+  /** Whether a folder is the microphone, or can be: nothing may be written there. */
+  private async hasRecordings(dir: FileSystemDirectoryHandle): Promise<boolean> {
+    if (this.microphone && ((await this.microphone.resolve(dir)) || (await dir.resolve(this.microphone)))) return true;
+    for await (const name of (dir as unknown as { keys(): AsyncIterable<string> }).keys()) if (/\.wav$/i.test(name)) return true;
+    return false;
+  }
+
   private write = () =>
     this.run('Write a test file', async () => {
       const { log } = this;
-      const dir = await log.step('folder picker', () => window.showDirectoryPicker({ mode: 'readwrite' }), (d) => `folder "${d.name}"`);
-      const existing = await dir.getFileHandle(TEST_FILE).then(async (h) => (await h.getFile()).text(), () => undefined);
+      const dir = await log.step('folder picker', () => window.showDirectoryPicker({ id: 'test-target', mode: 'readwrite' }), (d) => `folder "${d.name}"`);
+      if (await log.step('look for recordings', () => this.hasRecordings(dir), String)) return log.add('this folder has recordings, so nothing is written there; choose another one');
+      const read = () => dir.getFileHandle(TEST_FILE).then(async (h) => (await h.getFile()).text()).catch((e: unknown) => {
+        if (isNotFound(e)) return undefined;
+        throw e;
+      });
+      const existing = await log.step(`look for an earlier ${TEST_FILE}`, read, (text) => (text === undefined ? 'none' : `${text.length} characters`));
       // An empty one is what an earlier try left that could not write.
       if (existing !== undefined && existing !== '' && existing !== TEST_TEXT) return log.add(`${TEST_FILE} is there and not from this test; it stays as it is`);
       const file = await log.step('create the file', () => dir.getFileHandle(TEST_FILE, { create: true }));
@@ -214,7 +241,7 @@ class DeviceTest extends LitElement {
           </li>
           <li>
             <h2>4. Write a test file</h2>
-            <p class="hint">Choose a folder on this device where the transcripts could go. The file is deleted at once.</p>
+            <p class="hint">Choose a folder on this device, not on the microphone, where the transcripts could go. The file is deleted at once.</p>
             <button ?disabled=${busy || !hasPicker} @click=${this.write}>Write a test file</button>
           </li>
         </ol>
@@ -222,8 +249,8 @@ class DeviceTest extends LitElement {
           <h2 id="log">Log</h2>
           <p class="hint">It has the names, sizes and times of files, and what device this is. It has nothing that was said, and no key.</p>
           <div class="actions">
-            <button class="primary" ?disabled=${busy} @click=${this.copy}>Copy the log</button>
-            <button ?disabled=${busy} @click=${this.clear}>Clear</button>
+            <button class="primary" @click=${this.copy}>Copy the log</button>
+            <button @click=${this.clear}>Clear</button>
             <span role="status">${busy ? 'Working' : this.copied}</span>
           </div>
           <textarea readonly rows="16" aria-label="Log" .value=${this.log.text}></textarea>
