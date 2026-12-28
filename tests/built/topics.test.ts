@@ -174,6 +174,16 @@ it('makes a topic of a suggested group with one click, takes a recording out, an
   expect(await button(page, 'Undo').isDisabled()).toBe(true);
 });
 
+const storedBreak = () =>
+  new Promise((resolve, reject) => {
+    const open = indexedDB.open('mic-to-markdown-topics');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const get = open.result.transaction('topics').objectStore('topics').get('breakMin');
+      get.onsuccess = () => (open.result.close(), resolve(get.result));
+    };
+  });
+
 it('changes the suggested groups with the slider, and keeps its value after a reload', async () => {
   const page = await open();
   const slider = page.getByRole('slider', { name: /New group after a break of/ });
@@ -182,6 +192,8 @@ it('changes the suggested groups with the slider, and keeps its value after a re
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowRight');
   await button(page, /^Make a topic of 3 recordings/).waitFor();
+  // The screen changes before the value is stored, and a reload in between would lose it.
+  await expect.poll(() => page.evaluate(storedBreak)).toBe(120);
   await page.reload();
   await button(page, /^Make a topic of 3 recordings/).waitFor();
   expect(await slider.getAttribute('aria-valuetext')).toBe('2 h');
