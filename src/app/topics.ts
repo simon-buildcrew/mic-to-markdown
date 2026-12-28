@@ -35,6 +35,7 @@ export interface ListedRecording {
 
 /** A shorter recording is a press of the button by mistake. */
 const MIN_LENGTH_MS = 10_000;
+export const isShort = ({ session: s }: Pick<ListedRecording, 'session'>) => s.endedAtMs - s.startedAtMs < MIN_LENGTH_MS;
 
 /**
  * Recordings that probably belong together, oldest first: two or more that are neither transcribed nor in a draft,
@@ -42,7 +43,7 @@ const MIN_LENGTH_MS = 10_000;
  */
 export function suggestGroups<R extends ListedRecording>(recordings: R[], breakMin: number): R[][] {
   const open = recordings
-    .filter(({ session: s, status, draft }) => status === 'pending' && draft === undefined && hasDate(s.startedAtMs) && s.endedAtMs - s.startedAtMs >= MIN_LENGTH_MS)
+    .filter((r) => r.status === 'pending' && r.draft === undefined && hasDate(r.session.startedAtMs) && !isShort(r))
     .sort((a, b) => a.session.startedAtMs - b.session.startedAtMs);
   const groups: R[][] = [];
   let endMs = -Infinity;

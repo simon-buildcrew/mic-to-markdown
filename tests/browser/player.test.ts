@@ -52,6 +52,21 @@ it('plays a very quiet 32-bit float recording audibly, and falls silent when it 
   await vi.waitFor(() => expect(heard()).toBe(0));
 });
 
+it('plays 24-bit recordings with two channels', async () => {
+  const [rate, seconds] = [48000, 2];
+  const data = new DataView(new ArrayBuffer(rate * seconds * 6));
+  for (let i = 0; i < rate * seconds * 2; i++) {
+    const v = Math.round(0.001 * 0x7fffff * Math.sin((2 * Math.PI * 440 * (i >> 1)) / rate));
+    data.setUint8(i * 3, v & 0xff);
+    data.setInt16(i * 3 + 1, v >> 8, true);
+  }
+  const header = buildWavHeader({ audioFormat: 1, sampleRate: rate, numChannels: 2, bitsPerSample: 24, blockAlign: 6 }, data.byteLength);
+  const blob = new File([header, data.buffer as ArrayBuffer], 'a.wav');
+  await player.press('a', { files: [{ name: 'a.wav', blob, header: parseWavHeader(header.buffer, blob.size), startedAtMs: 0 }] });
+  expect(player.error).toBeUndefined();
+  await vi.waitFor(() => expect(heard()).toBeGreaterThan(0.1));
+});
+
 it('plays the next ten seconds with each press, and starts over after the last', async () => {
   const a = tone('a.wav', 25, 0.1);
   const played = [];

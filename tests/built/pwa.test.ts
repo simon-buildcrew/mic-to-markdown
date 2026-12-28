@@ -3,8 +3,9 @@
 // only the folder pickers and Gemini's answers are fake.
 
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
-import { build, preview, type PreviewServer } from 'vite';
+import { preview, type PreviewServer } from 'vite';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { answerGemini, buildVersion as buildApp, button, fakes, record } from './app';
 
 const REC = 'audio_261227_090000_orig.wav';
 const TRANSCRIPT = '2026-12-27_09-00_transkript.md';
@@ -15,70 +16,25 @@ let context: BrowserContext;
 let server: PreviewServer;
 let url: string;
 
-/** Builds the app as `version`, which the page then carries, over the version that is being served. */
-const buildVersion = (version: string) =>
-  build({
-    logLevel: 'error',
-    build: { outDir, emptyOutDir: true },
-    plugins: [{ name: 'version', transformIndexHtml: () => [{ tag: 'meta', attrs: { name: 'version', content: version } }] }],
-  });
+/** Builds the app as `version` over the version that is being served. */
+const buildVersion = (version: string) => buildApp(outDir, version);
 
 const versionOf = (page: Page) => page.locator('meta[name=version]').getAttribute('content');
-const button = (page: Page, name: string) => page.getByRole('button', { name });
 
-/** Runs in the page before its own scripts: folders without a picker, and a Gemini that answers when it is told to. */
-function fakes() {
-  const w = window as unknown as Record<string, unknown>;
-  w.showDirectoryPicker = async ({ id }: { id: string }) => (await navigator.storage.getDirectory()).getDirectoryHandle(id, { create: true });
-  const word = (text: string, at: number) => ({ type: 'word_info', text, speaker: 'spk:0', start_offset: `${at}s`, end_offset: `${at + 1}s` });
-  const answered = new Promise<void>((resolve) => (w.answerGemini = resolve));
-  const realFetch = window.fetch;
-  window.fetch = async (input, init) => {
-    if (!String(input).includes('googleapis.com')) return realFetch(input, init);
-    // Counted in the storage, so that a reload goes on counting.
-    const n = Number(localStorage.getItem('requests')) + 1;
-    localStorage.setItem('requests', String(n));
-    if (n === Number(localStorage.getItem('fail-request'))) return Response.json({ error: { message: 'no more today' } }, { status: 400 });
-    await answered;
-    return Response.json({ status: 'completed', steps: [{ content: [{ annotations: [word('Hello', 1), word('world', 3)] }] }] });
-  };
-  localStorage.setItem('gemini-api-key', 'test-key');
+/** Selects the recording and transcribes it. */
+async function transcribe(page: Page) {
+  await button(page, /27 Dec.*, 09:00 to/).click();
+  await button(page, 'Transcribe').click();
 }
 
-const answerGemini = (page: Page) => page.evaluate(() => (window as unknown as { answerGemini(): void }).answerGemini());
-
-/** Puts a silent recording on the fake mic. */
-const record = (page: Page, seconds = 5, rate = 48000) =>
-  page.evaluate(async ({ name, seconds, rate }) => {
-    const bytes = rate * seconds * 2;
-    const wav = new DataView(new ArrayBuffer(44 + bytes));
-    const text = (at: number, s: string) => [...s].forEach((c, i) => wav.setUint8(at + i, c.charCodeAt(0)));
-    text(0, 'RIFF');
-    wav.setUint32(4, 36 + bytes, true);
-    text(8, 'WAVEfmt ');
-    wav.setUint32(16, 16, true);
-    wav.setUint16(20, 1, true);
-    wav.setUint16(22, 1, true);
-    wav.setUint32(24, rate, true);
-    wav.setUint32(28, rate * 2, true);
-    wav.setUint16(32, 2, true);
-    wav.setUint16(34, 16, true);
-    text(36, 'data');
-    wav.setUint32(40, bytes, true);
-    const mic = await (await navigator.storage.getDirectory()).getDirectoryHandle('mic', { create: true });
-    const file = await (await mic.getFileHandle(name, { create: true })).createWritable();
-    await file.write(wav.buffer as ArrayBuffer);
-    await file.close();
-  }, { name: REC, seconds, rate });
-
 /** The first visit: folders chosen, and the app stored for offline use. */
-async function firstVisit(seconds?: number, rate?: number): Promise<Page> {
+async function firstVisit(seconds = 5, rate = 48000): Promise<Page> {
   const page = await context.newPage();
   await page.goto(url);
-  await record(page, seconds, rate);
+  await record(page, [{ name: REC, seconds, rate }]);
   await button(page, 'Choose recordings folder').click();
   await button(page, 'Choose transcripts folder').click();
-  await page.getByText(REC).waitFor({ state: 'attached' });
+  await button(page, /27 Dec.*, 09:00 to/).waitFor();
   const stored = await page.evaluate(() =>
     Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), 10_000))]),
   );
@@ -125,16 +81,14 @@ it('opens and lists recordings without a network after one visit, with everythin
 
   const page = await context.newPage();
   await page.goto(url);
-  await page.getByRole('heading', { name: 'Sun, 27 Dec 2026, 09:00 to 09:00' }).waitFor();
-  await page.getByText(REC).waitFor({ state: 'attached' });
-  await button(page, 'Transcribe').click();
+  await transcribe(page);
   await page.getByText('You are offline. Transcribing needs the internet.').waitFor();
 
   // Back online, with the app's own server still gone: ffmpeg and its core come from the stored app.
   await context.setOffline(false);
   await answerGemini(page);
   await button(page, 'Transcribe').click();
-  await page.getByText(TRANSCRIPT).waitFor();
+  await page.getByText(TRANSCRIPT).first().waitFor();
 
   await page.goto(`${url}m1-android-probe.html`);
   expect(await page.title()).toBe('Mic folder access probe');
@@ -145,13 +99,13 @@ it('keeps the finished parts of a failed run through a reload, and sends only wh
   const page = await firstVisit(1200, 8000);
   await page.evaluate(() => localStorage.setItem('fail-request', '2'));
   await answerGemini(page);
-  await button(page, 'Transcribe').click();
+  await transcribe(page);
   await page.getByText(/no more today/).waitFor();
   await page.reload();
   await page.getByText('1 finished part is kept. Transcribing again continues from there.').waitFor();
   await answerGemini(page);
   await button(page, 'Transcribe').click();
-  await page.getByText(TRANSCRIPT).waitFor();
+  await page.getByText(TRANSCRIPT).first().waitFor();
   expect(await page.evaluate(() => localStorage.getItem('requests'))).toBe('3');
   expect(await page.getByText(/finished part/).count()).toBe(0);
 });
@@ -160,8 +114,8 @@ it('offers a new version, and loads it only on a click and in no tab with a runn
   await (await firstVisit()).close();
   const working = await context.newPage();
   await working.goto(url);
-  await button(working, 'Transcribe').click();
-  await working.getByText('Transcribing part 1 of 1').waitFor();
+  await transcribe(working);
+  await working.getByText('Transcribing part 1 of 1').first().waitFor();
   const idle = await context.newPage();
   await idle.goto(url);
   const seen = { working: countReloads(working), idle: countReloads(idle) };
@@ -182,7 +136,7 @@ it('offers a new version, and loads it only on a click and in no tab with a runn
   expect(await versionOf(working)).toBe('one');
 
   await answerGemini(working);
-  await working.getByText(TRANSCRIPT).waitFor();
+  await working.getByText(TRANSCRIPT).first().waitFor();
   expect([seen.working.reloads, await versionOf(working)]).toEqual([0, 'one']);
   await button(working, 'Reload').click();
   await working.locator('meta[name=version][content=two]').waitFor({ state: 'attached' });

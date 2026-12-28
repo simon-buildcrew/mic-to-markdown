@@ -2,6 +2,7 @@
 
 import { lengthText } from '../core/markdown';
 import type { Progress } from '../core/pipeline';
+import { hasDate } from '../core/sessionGrouper';
 import type { AppModel, Job } from './model';
 import type { RecordingStatus } from './topics';
 
@@ -15,6 +16,8 @@ const weekday = format({ weekday: 'short' });
 const dayMonth = format({ day: 'numeric', month: 'short' });
 /** With the year only when it is not the current one. */
 export const dayText = (ms: number) => `${weekday(ms)} ${new Date(ms).getFullYear() === new Date().getFullYear() ? dayMonth(ms) : dateText(ms)}`;
+/** Which recording, by its start: "Mon 21 Dec, 08:57". */
+export const recordingText = (ms: number) => (hasDate(ms) ? `${dayText(ms)}, ${timeText(ms)}` : 'a recording without a date');
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 /** Like `lengthText`, without "0 min" after full hours. */
