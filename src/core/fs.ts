@@ -19,12 +19,14 @@ export interface DirHandle {
 
 export const isNotFound = (e: unknown) => e instanceof DOMException && e.name === 'NotFoundError';
 
+export const readBytes = async (dir: DirHandle, name: string): Promise<ArrayBuffer> => (await (await dir.getFileHandle(name)).getFile()).arrayBuffer();
+
 /**
  * A file's text with every byte of it, a byte order mark included, so that it can be written back with a change. Null
  * for a file that is not UTF-8: decoding it anyway would replace its umlauts for good.
  */
 export async function readExactly(dir: DirHandle, name: string): Promise<string | null> {
-  const bytes = await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer();
+  const bytes = await readBytes(dir, name);
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {

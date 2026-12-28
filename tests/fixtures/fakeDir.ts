@@ -5,6 +5,8 @@ import type { DirHandle } from '../../src/core/fs';
 
 export class FakeDir implements DirHandle {
   readonly files = new Map<string, string>();
+  /** Stands for the content of a file that is not text in UTF-8. */
+  readonly bytes = new Map<string, Uint8Array<ArrayBuffer>>();
   writes = 0;
   /** Listing the folder fails, as when it was deleted or its drive unplugged. */
   gone = false;
@@ -23,7 +25,7 @@ export class FakeDir implements DirHandle {
       this.files.set(name, '');
     }
     return {
-      getFile: async () => new Blob([this.files.get(name) ?? '']),
+      getFile: async () => new Blob([this.bytes.get(name) ?? this.files.get(name) ?? '']),
       createWritable: async () => {
         if (!this.writable) throw new DOMException('read-only', 'NotAllowedError');
         let pending = '';
