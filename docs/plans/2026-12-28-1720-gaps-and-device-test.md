@@ -4,7 +4,7 @@ date: 2026-12-28
 updated: 2026-12-28
 code_repo: simon-buildcrew/mic-to-markdown
 code_sha: bb310a6
-status: planned
+status: built
 ---
 
 # Gaps in a transcript, and a test for phones

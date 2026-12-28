@@ -30,6 +30,8 @@ The days are lanes on one clock, the newest on top; on a narrow screen they are 
 
 If a run fails or you cancel it, the finished parts are kept in the browser for 30 days, and "Transcribe" continues from there. This also works after the tab was closed, after the microphone was reconnected, or the next day when the daily quota was used up. If only saving the file failed, press "Save again" or download the transcript; nothing is sent to Google again.
 
+Whether the app works on a phone is not known yet. The [device test](https://simon-buildcrew.github.io/mic-to-markdown/device-test.html) tries it there step by step, sends nothing, and gives a log to copy.
+
 After the first visit the app also opens without a network, and Chrome and Edge can install it like a program. Transcribing needs the internet. When a new version is ready, the app offers a "Reload" button; it never reloads by itself, and the button waits for a running transcription.
 
 The audio is sent to Google. Transcribe only conversations whose participants agreed to that.

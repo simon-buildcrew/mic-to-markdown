@@ -23,6 +23,8 @@ const FOLDERS = {
 /** The breaks that the slider offers, in minutes. */
 const BREAKS = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360];
 
+const TEST_LINK = html`<p class="hint">On a phone? <a href="device-test.html" target="_blank">Test whether this device can do it</a></p>`;
+
 /** Below this width the days are a list instead of lanes. */
 const NARROW = '(max-width: 699.98px)';
 
@@ -187,7 +189,7 @@ export class MicApp extends LitElement {
   }
 
   override render() {
-    if (!isSupported()) return html`<main><h1>Mic-to-Markdown</h1><p class="error">This browser cannot open folders. Use Chrome or Edge on a computer.</p></main>`;
+    if (!isSupported()) return html`<main><h1>Mic-to-Markdown</h1><p class="error">This browser cannot open folders. Use Chrome or Edge on a computer.</p>${TEST_LINK}</main>`;
     const isSetUp = !!this.model.mic && !!this.model.workspace && this.hasKey;
     return html`
       <main>
@@ -232,6 +234,7 @@ export class MicApp extends LitElement {
           <p class="hint">Kept in this browser only. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">Get a key</a></p>
         </div>
         ${isSetUp ? html`<div><button @click=${() => this.toggleSetup(false)}>Done</button></div>` : nothing}
+        ${TEST_LINK}
       </section>
     `;
   }

@@ -90,8 +90,8 @@ it('opens and lists recordings without a network after one visit, with everythin
   await button(page, 'Transcribe').click();
   await page.getByText(TRANSCRIPT).first().waitFor();
 
-  await page.goto(`${url}m1-android-probe.html`);
-  expect(await page.title()).toBe('Mic folder access probe');
+  await page.goto(`${url}device-test.html`);
+  expect(await page.title()).toBe('Device test, Mic-to-Markdown');
 });
 
 it('keeps the finished parts of a failed run through a reload, and sends only what is missing', async () => {

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#17191b" media="(prefers-color-scheme: dark)">
+<title>Device test, Mic-to-Markdown</title>
+<link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<style>
+  :root {
+    --page: #f6f6f4; --card: #ffffff; --ink: #1d1f21; --muted: #5d6368; --line: #d5d7d9;
+    --accent: #1f5fbf; --on-accent: #ffffff; --good: #1c7044; --warn: #8a5300; --bad: #b3261e;
+    --grid: #ececea; --free: #e3e5e7; --free-line: #868d93; --shadow: 0 -6px 24px rgb(0 0 0 / 0.12);
+    /* The colours of the topics. Each topic also has a letter. */
+    --on-topic: #ffffff; --t0: #b84a00; --t1: #00806a; --t2: #6a4ce2; --t3: #3f7d1c; --t4: #b02a78; --t5: #8a6400;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #17191b; --card: #212427; --ink: #e8eaec; --muted: #a2a9af; --line: #3b4045;
+      --accent: #8ab4f8; --on-accent: #10213c; --good: #7fd1a0; --warn: #f0b65c; --bad: #ff9a92;
+      --grid: #2b2f33; --free: #3a3f44; --free-line: #8b939a; --shadow: 0 -6px 24px rgb(0 0 0 / 0.5);
+      --on-topic: #17191b; --t0: #e0752f; --t1: #14a38a; --t2: #9887ef; --t3: #55a82f; --t4: #e2659f; --t5: #c49320;
+    }
+  }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+</style>
+</head>
+<body>
+<device-test></device-test>
+<script type="module" src="/src/app/device-test.ts"></script>
+</body>
+</html>

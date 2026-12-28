@@ -1,0 +1,67 @@
+// The device test on the built page, with fake folders and real ffmpeg.
+
+import { chromium, type Browser } from 'playwright';
+import { preview, type PreviewServer } from 'vite';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import { button, buildVersion, fakes, record } from './app';
+
+const outDir = 'node_modules/.cache/built-app-device';
+let browser: Browser;
+let server: PreviewServer;
+
+beforeAll(async () => {
+  browser = await chromium.launch();
+  await buildVersion(outDir);
+  server = await preview({ logLevel: 'error', build: { outDir }, preview: { port: 0, host: '127.0.0.1' } });
+});
+afterAll(async () => {
+  await server?.close();
+  await browser?.close();
+});
+
+it('runs every step, copies the log without the key, and keeps the log for the next visit', async () => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] });
+  await context.addInitScript(fakes);
+  // The app's folders are told apart by an id; the test asks without one.
+  await context.addInitScript(() => {
+    const w = window as unknown as { showDirectoryPicker(o: { id?: string; mode: string }): Promise<unknown> };
+    const pick = w.showDirectoryPicker;
+    w.showDirectoryPicker = (o) => pick({ ...o, id: o.mode === 'read' ? 'mic' : 'workspace' });
+  });
+  const page = await context.newPage();
+  await page.goto(server.resolvedUrls!.local[0]!);
+  // 20 minutes are two parts; a low rate makes them quick to encode.
+  await record(page, [{ name: 'audio_261221_090000_orig.wav', seconds: 1200 }, { name: 'audio_261221_100000_orig.wav', seconds: 5 }]);
+  const [test] = await Promise.all([context.waitForEvent('page'), page.getByRole('link', { name: 'Test whether this device can do it' }).click()]);
+  const log = () => test.getByRole('textbox', { name: 'Log' }).inputValue();
+  const finished = (n: number) => expect.poll(async () => (await log()).match(/== finished/g)?.length, { timeout: 40_000 }).toBe(n);
+
+  expect(await button(test, 'Compress').isDisabled()).toBe(true);
+  await button(test, 'Open the microphone').click();
+  await finished(1);
+  await button(test, 'Compress').click();
+  await finished(2);
+  await button(test, 'Write a test file').click();
+  await finished(3);
+  await test.getByLabel('Choose files').setInputFiles({ name: 'note.txt', mimeType: 'text/plain', buffer: new TextEncoder().encode('x') as never });
+  await finished(4);
+
+  await button(test, 'Copy the log').click();
+  await test.getByText('Copied.').waitFor();
+  const copied = await test.evaluate(() => navigator.clipboard.readText());
+  for (const part of ['browser: Mozilla', 'showDirectoryPicker yes', 'folder "mic"', 'audio_261221_090000_orig.wav: 19200044 bytes, modified', 'same size and time both times', '2 recordings, 0 left out', 'longest: audio_261221_090000_orig.wav, 1200 s', 'compress part 1 of 2 (840 s', 'compress part 2 of 2 (420 s', 'read it back: ok', 'same text', 'delete it: ok', '1 files chosen'])
+    expect(copied).toContain(part);
+  expect(copied).toMatch(/compress part 2 of 2 .*: ok, \d+ ms, MP3 of \d/);
+  // The headless browser has no screen lock, and the app may be storing ffmpeg at the same time.
+  expect(copied.split('\n').filter((l) => l.includes('FAILED') && !/keep the screen on|download ffmpeg:/.test(l))).toEqual([]);
+  expect(copied).not.toMatch(/test-key|nobody caught|== stopped/);
+  await test.screenshot({ path: 'node_modules/.cache/device-test.png', fullPage: true });
+  expect(await test.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+  await test.reload();
+  await expect.poll(async () => (await log()).match(/--- page opened/g)?.length).toBe(2);
+  expect(await log()).toContain('compress part 2 of 2');
+  await button(test, 'Clear').click();
+  expect(await log()).not.toContain('compress');
+  await context.close();
+});

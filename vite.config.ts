@@ -6,6 +6,7 @@ export default defineConfig({
   base: '/mic-to-markdown/',
   // Pre-bundling breaks the path to ffmpeg.wasm's worker file on the dev server.
   optimizeDeps: { exclude: ['@ffmpeg/ffmpeg'] },
+  build: { rolldownOptions: { input: ['index.html', 'device-test.html'] } },
   plugins: [
     VitePWA({
       // A new version waits until the user accepts it; `autoUpdate` would reload a tab that is transcribing.
