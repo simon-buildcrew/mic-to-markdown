@@ -8,17 +8,13 @@ import { transcriptFileName } from '../core/markdown';
 import {
   geminiTranscriber,
   isFinished,
-  recordTranscript,
-  transcribeSession,
-  TranscriptExistsError,
   transcriptExists,
-  workspaceWriter,
-  type FinishedTranscript,
   type KeptParts,
   type PipelineDeps,
   type Progress,
 } from '../core/pipeline';
 import { groupSessions, type Session } from '../core/sessionGrouper';
+import { recordTranscript, transcribeSession, TranscriptExistsError, workspaceWriter, type FinishedTranscript } from '../core/sessionTranscript';
 import { readTranscripts, reconcileFromTranscripts, type StateStore } from '../core/stateStore';
 import { DEFAULT_LINK_POLICY } from '../core/transcript';
 import type { Settings, State } from '../core/types';

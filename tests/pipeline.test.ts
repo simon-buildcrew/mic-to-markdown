@@ -1,23 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { TranscriptExistsError, geminiTranscriber, transcribeSession, workspaceWriter, type KeptParts, type PipelineDeps, type Progress, type SessionInput } from '../src/core/pipeline';
+import 'fake-indexeddb/auto';
+import { NotExtendableError } from '../src/core/markdown';
+import { PartsStore } from '../src/core/partsStore';
+import { geminiTranscriber, openTarget, recordTranscript, transcribeRecording, transcribeTopic, writeTranscript, type FinishedTranscript, type KeptParts, type PipelineDeps, type Progress, type RecordingInput, type TranscribedRecording } from '../src/core/pipeline';
 import type { FetchFn } from '../src/core/geminiClient';
 import { FakeDir } from './fixtures/fakeDir';
 import { serializeState, type StateStore } from '../src/core/stateStore';
 import type { State } from '../src/core/types';
 import { buildWav } from './fixtures/wav';
 import { parseWavHeader, type Chunk } from '../src/core/wavHeader';
-import { conversation, personAt, readTranscript, sessionOf, type ConversationFaults } from './fixtures/conversation';
+import { conversation, personAt, readTranscript, recordingOf, transcribeToFile, type ConversationFaults } from './fixtures/conversation';
 
 const SETTINGS = { chunkDurationSec: 60, chunkOverlapSec: 8, sessionGapSec: 10, minFreeHours: 24, postProcessingEnabled: false, glossary: [] };
 const start = new Date(2026, 11, 11, 9, 0, 0).getTime();
 
-/** A session of two 100 s files at 10 Hz (small, same chunk arithmetic as 48 kHz), with 15 s between them. */
-function session(): SessionInput {
+/** A recording of two 100 s files at 10 Hz (small, same chunk arithmetic as 48 kHz), with 15 s between them. */
+function recording(): RecordingInput {
   const file = (name: string, offsetSec: number) => {
     const bytes = buildWav({ sampleRate: 10, frames: 1000 });
     return { name, blob: new Blob([bytes]), header: parseWavHeader(bytes.buffer, bytes.length), startedAtMs: start + offsetSec * 1000 };
   };
-  return { id: '2026-12-11_09-00', files: [file('a_orig.wav', 0), file('b_orig.wav', 115)] };
+  return { files: [file('a_orig.wav', 0), file('b_orig.wav', 115)] };
 }
 
 function emptyState(): State {
@@ -33,10 +36,12 @@ function emptyState(): State {
   };
 }
 
-function fakes(opts: { abortAfterEncodes?: number; controller?: AbortController; exists?: boolean; silentFrom?: number | ((c: Chunk) => number | undefined) } = {}) {
+function fakes(opts: { abortAfterEncodes?: number; controller?: AbortController; silentFrom?: number | ((c: Chunk) => number | undefined) } = {}) {
   const calls: string[] = [];
   let state = emptyState();
-  const written = new Map<string, string>();
+  const dir = new FakeDir();
+  const write = dir.getFileHandle.bind(dir);
+  dir.getFileHandle = async (name, o) => (o?.create && calls.push('transcript'), write(name, o));
   let encodes = 0;
   const store: StateStore = {
     read: async () => structuredClone(state),
@@ -65,22 +70,15 @@ function fakes(opts: { abortAfterEncodes?: number; controller?: AbortController;
       }
       return words;
     },
-    writeTranscript: async (fileName, text) => {
-      calls.push('transcript');
-      if (opts.exists) throw new TranscriptExistsError(fileName);
-      written.set(fileName, text);
-    },
-    store,
-    now: () => new Date('2026-12-12T10:00:00.000Z'),
   };
-  return { deps, calls, written, getState: () => state };
+  return { deps, dir, store, calls, written: dir.files, getState: () => state };
 }
 
-describe('transcribeSession', () => {
+describe('transcribeRecording', () => {
   it('writes the transcript first and the state after it, once', async () => {
     const f = fakes();
-    const res = await transcribeSession(session(), SETTINGS, f.deps, { policy: 'cautious', model: 'gemini-transcribe-1' });
-    expect(res.fileName).toBe('2026-12-11_09-00_transkript.md');
+    const fileName = await transcribeToFile(recording(), SETTINGS, f, { policy: 'cautious' });
+    expect(fileName).toBe('2026-12-11_09-00_transkript.md');
     expect(f.calls.slice(-2)).toEqual(['transcript', 'state']);
     expect(f.calls.filter((c) => c === 'state')).toHaveLength(1);
     // 200 s of audio in 60 s chunks with 8 s overlap: chunks start at 0, 52, 104, 156.
@@ -89,7 +87,7 @@ describe('transcribeSession', () => {
 
   it('records every source file and the session as transcribed', async () => {
     const f = fakes();
-    await transcribeSession(session(), SETTINGS, f.deps, { policy: 'cautious', model: 'gemini-transcribe-1' });
+    await transcribeToFile(recording(), SETTINGS, f, { policy: 'cautious' });
     const st = f.getState();
     expect(st.files['a_orig.wav']).toMatchObject({ status: 'transcribed', sessionId: '2026-12-11_09-00', outputFile: '2026-12-11_09-00_transkript.md', model: 'gemini-transcribe-1', transcribedAt: '2026-12-12T10:00:00.000Z' });
     expect(st.files['b_orig.wav']!.status).toBe('transcribed');
@@ -103,58 +101,51 @@ describe('transcribeSession', () => {
 
   it('puts the words at wall-clock time, so the 15 s gap between the files shows', async () => {
     const f = fakes();
-    await transcribeSession(session(), SETTINGS, f.deps, { policy: 'cautious', model: 'm' });
+    await transcribeToFile(recording(), SETTINGS, f, { policy: 'cautious' });
     const text = [...f.written.values()][0]!;
     // w98 ends at 98.5 s. w100 is the first word of b_orig.wav, which starts 115 s into the session, so the
     // pause before it is 16.5 s, over the 10 s that starts a new line. Counted in audio time the pause would be
     // 1.5 s and no line would start.
-    expect(text).toMatch(/\*\*\[00:01:55\] S1:\*\* w100 /);
-    expect(text).toMatch(/\*\*\[00:00:00\] S1:\*\* w0 w2 w4/);
-    expect(text).not.toContain('S2:**');
+    expect(text).toMatch(/\*\*\[00:01:55\] R1-S1:\*\* w100 /);
+    expect(text).toMatch(/\*\*\[00:00:00\] R1-S1:\*\* w0 w2 w4/);
+    expect(text).not.toContain('-S2:**');
   });
 
   it('stops when cancelled and writes neither transcript nor state', async () => {
     const controller = new AbortController();
     const f = fakes({ abortAfterEncodes: 2, controller });
-    await expect(transcribeSession(session(), SETTINGS, f.deps, { policy: 'cautious', model: 'm', signal: controller.signal })).rejects.toThrow(/abort/i);
+    await expect(transcribeToFile(recording(), SETTINGS, f, { policy: 'cautious', signal: controller.signal })).rejects.toThrow(/abort/i);
     expect(f.calls).not.toContain('transcript');
     expect(f.calls).not.toContain('state');
-  });
-
-  it('leaves the state alone when the transcript file already exists', async () => {
-    const f = fakes({ exists: true });
-    await expect(transcribeSession(session(), SETTINGS, f.deps, { policy: 'cautious', model: 'm' })).rejects.toBeInstanceOf(TranscriptExistsError);
-    expect(f.calls).not.toContain('state');
-    expect(f.getState().files['a_orig.wav']!.status).toBe('pending');
   });
 
   it('notes a chunk that has no words, up to where the next chunk starts', async () => {
     const f = fakes({ silentFrom: 0 });
     const long = { ...SETTINGS, chunkDurationSec: 120 };
-    await transcribeSession(session(), long, f.deps, { policy: 'cautious', model: 'm' });
+    await transcribeToFile(recording(), long, f, { policy: 'cautious' });
     // Chunks at 0 and 112 s; the first chunk's note ends where the second, noted on its own, starts.
     expect([...f.written.values()][0]).toMatch(/> Note \[00:00:00\]: chunk 1 has no words for the next 112 s/);
   });
 });
 
-describe('transcribeSession coverage notes', () => {
+describe('transcribeRecording coverage notes', () => {
   it('notes what stays silent at the end of a chunk after that stretch was sent again', async () => {
     // Every request hears only its first 30 s. Chunk 1 (0-120 s) ends with w28 at 28.5 s; the stretch sent
     // again starts one overlap (8 s) earlier, at 20.5 s, and hears up to w50, which ends at 50.5 s.
     const f = fakes({ silentFrom: 30 });
-    await transcribeSession(session(), { ...SETTINGS, chunkDurationSec: 120 }, f.deps, { policy: 'cautious', model: 'm' });
+    await transcribeToFile(recording(), { ...SETTINGS, chunkDurationSec: 120 }, f, { policy: 'cautious' });
     const text = [...f.written.values()][0]!;
     expect(text).toMatch(/w48 w50/);
     expect(text).toMatch(/> Note \[00:00:50\]: no words for the next 70 s, also when sent again/);
   });
 });
 
-describe('transcribeSession coverage notes in the state', () => {
+describe('transcribeRecording coverage notes in the state', () => {
   it('records the note on exactly the files the noted chunk covers, so the cleanup asks before deleting them', async () => {
     // 90 s chunks over a_orig.wav (audio 0-100 s) and b_orig.wav (100-200 s): 0-90 s, 82-172 s, 164-200 s.
     // Only the first chunk, which lies inside a_orig.wav, hears nothing.
     const f = fakes({ silentFrom: (c) => (c.startSec === 0 ? 0 : undefined) });
-    await transcribeSession(session(), { ...SETTINGS, chunkDurationSec: 90 }, f.deps, { policy: 'cautious', model: 'm' });
+    await transcribeToFile(recording(), { ...SETTINGS, chunkDurationSec: 90 }, f, { policy: 'cautious' });
     const st = f.getState();
     expect(st.files['a_orig.wav']).toMatchObject({ status: 'transcribed', errorMessage: expect.stringMatching(/chunk 1 has no words/) });
     expect(st.files['b_orig.wav']).toMatchObject({ status: 'transcribed', errorMessage: null });
@@ -163,40 +154,18 @@ describe('transcribeSession coverage notes in the state', () => {
   it('adds no note for a short last chunk with no words, the usual silence after a meeting', async () => {
     // 96 s chunks: 0-96 s, 88-184 s, and a 24 s last chunk at 176-200 s.
     const f = fakes({ silentFrom: (c) => (c.startSec === 176 ? 0 : undefined) });
-    await transcribeSession(session(), { ...SETTINGS, chunkDurationSec: 96 }, f.deps, { policy: 'cautious', model: 'm' });
+    await transcribeToFile(recording(), { ...SETTINGS, chunkDurationSec: 96 }, f, { policy: 'cautious' });
     expect([...f.written.values()][0]).not.toContain('> Note');
     expect(f.getState().files['b_orig.wav']!.errorMessage).toBeNull();
   });
 });
 
-describe('workspaceWriter', () => {
-  it('writes a new transcript into the folder', async () => {
-    const dir = new FakeDir();
-    await workspaceWriter(dir)('x_transkript.md', 'hello');
-    expect(dir.files.get('x_transkript.md')).toBe('hello');
-  });
-
-  it('refuses to replace an existing transcript unless told to', async () => {
-    const dir = new FakeDir({ 'x_transkript.md': 'old' });
-    await expect(workspaceWriter(dir)('x_transkript.md', 'new')).rejects.toBeInstanceOf(TranscriptExistsError);
-    expect(dir.files.get('x_transkript.md')).toBe('old');
-    await workspaceWriter(dir, { overwrite: true })('x_transkript.md', 'new');
-    expect(dir.files.get('x_transkript.md')).toBe('new');
-  });
-
-  it('replaces an empty transcript file, which a failed earlier write leaves behind', async () => {
-    const dir = new FakeDir({ 'x_transkript.md': '' });
-    await workspaceWriter(dir)('x_transkript.md', 'new');
-    expect(dir.files.get('x_transkript.md')).toBe('new');
-  });
-});
-
-describe('transcribeSession recovers speech Gemini dropped or refused', () => {
+describe('transcribeRecording recovers speech Gemini dropped or refused', () => {
   // 800 s of conversation in 300 s chunks with the default 60 s overlap: chunks at 0, 240, 480 and 720 s.
   const SET = { ...SETTINGS, chunkDurationSec: 300, chunkOverlapSec: 60 };
   const run = async (faults: ConversationFaults) => {
     const c = conversation(SET, faults);
-    await transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm' });
+    await transcribeToFile(recordingOf([400, 400]), SET, c, { policy: 'generous' });
     return { ...c, ...readTranscript(c.transcript()) };
   };
   const spoken = (from: number, to: number) => Array.from({ length: (to - from) / 2 }, (_, i) => from + 2 * i);
@@ -268,7 +237,7 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
     // the first word after the stretch, w670, can fall inside the stretch on the second request's clock.
     const set = { ...SET, chunkOverlapSec: 0 };
     const c = conversation(set, { drop: (r) => (r.startSec === 600 && r.durationSec === 200 ? [600, 670] : undefined) });
-    await transcribeSession(sessionOf([400, 400]), set, c.deps, { policy: 'generous', model: 'm' });
+    await transcribeToFile(recordingOf([400, 400]), set, c, { policy: 'generous' });
     const t = readTranscript(c.transcript());
     expect(c.requests.map((r) => r.startSec)).toEqual([0, 300, 600, 600]);
     expect(t.words.map((w) => w.sec)).toEqual(spoken(0, 800));
@@ -280,7 +249,7 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
     // with the other's for A.
     const set = { ...SET, chunkOverlapSec: 113 };
     const c = conversation(set, { refusedSecs: [213] });
-    await transcribeSession(sessionOf([400, 400]), set, c.deps, { policy: 'generous', model: 'm' });
+    await transcribeToFile(recordingOf([400, 400]), set, c, { policy: 'generous' });
     expectOnePersonPerLabel(readTranscript(c.transcript()).words);
   });
 
@@ -323,9 +292,9 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
   });
 
   // Offline, a used-up quota or an outage: a transcript of notes alone would mark every file transcribed.
-  it('writes nothing when no chunk got a word and one got no answer, so the session can run again', async () => {
+  it('writes nothing when no chunk got a word and one got no answer, so the recording can run again', async () => {
     const c = conversation(SET, { fail: (r) => (isFullChunk(r) || r.startSec === 720 ? 503 : undefined) });
-    const err = await transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm' }).catch((e: unknown) => e);
+    const err = await transcribeToFile(recordingOf([400, 400]), SET, c, { policy: 'generous' }).catch((e: unknown) => e);
     expect(err).toMatchObject({ status: 503, transient: true });
     expect(c.transcript()).toBeUndefined();
     expect(c.state().sessions).toEqual({});
@@ -354,9 +323,9 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
   });
 
   // A 400 that is not a refusal would fail again for any request of the same audio, so a note would hide a bug.
-  it('still fails the session when the first request of a chunk fails with an error that is not transient', async () => {
+  it('still fails the recording when the first request of a chunk fails with an error that is not transient', async () => {
     const c = conversation(SET, { fail: (r) => (r.startSec === 240 && isFullChunk(r) ? 400 : undefined) });
-    await expect(transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm' })).rejects.toThrow(/400/);
+    await expect(transcribeToFile(recordingOf([400, 400]), SET, c, { policy: 'generous' })).rejects.toThrow(/400/);
     expect(c.state().sessions).toEqual({});
   });
 
@@ -369,21 +338,21 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
         return 503;
       },
     });
-    await expect(transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm', signal: controller.signal })).rejects.toThrow(/abort/i);
+    await expect(transcribeToFile(recordingOf([400, 400]), SET, c, { policy: 'generous', signal: controller.signal })).rejects.toThrow(/abort/i);
     expect(c.transcript()).toBeUndefined();
     expect(c.state().sessions).toEqual({});
   });
 
-  it('reports every request with its chunk, counts the further ones, and reports writing once at the end', async () => {
+  it('reports every request with its chunk, and counts the further ones', async () => {
     // The chunk at 240 s leaves out 330-540 s, so it sends one further request.
     const c = conversation(SET, { drop: (r) => (isFullChunk(r) && r.startSec === 240 ? [330, 540] : undefined) });
-    const events: Progress[] = [];
-    await transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm', onProgress: (e) => events.push(e) });
+    const events: unknown[] = [];
+    await transcribeToFile(recordingOf([400, 400]), SET, c, { policy: 'generous', onProgress: (e) => events.push(e) });
     const both = (chunk: number, extra: number) => [
       { step: 'encoding', chunk, of: 4, extra },
       { step: 'transcribing', chunk, of: 4, extra },
     ];
-    expect(events).toEqual([...both(1, 0), ...both(2, 0), ...both(2, 1), ...both(3, 0), ...both(4, 0), { step: 'writing' }]);
+    expect(events).toEqual([...both(1, 0), ...both(2, 0), ...both(2, 1), ...both(3, 0), ...both(4, 0)]);
   });
 
   it('stops at 16 extra requests for a chunk Gemini refuses throughout, and notes what is left', async () => {
@@ -421,7 +390,7 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
   ])('never links by elimination across $name', async ({ overlapSec, faults }) => {
     const set = { ...SET, chunkOverlapSec: overlapSec };
     const c = conversation(set, faults);
-    await transcribeSession(sessionOf([400, 400]), set, c.deps, { policy: 'generous', model: 'm' });
+    await transcribeToFile(recordingOf([400, 400]), set, c, { policy: 'generous' });
     expectOnePersonPerLabel(readTranscript(c.transcript()).words);
   });
 
@@ -433,12 +402,12 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
   });
 });
 
-describe('transcribeSession continues after a failure', () => {
+describe('transcribeRecording continues after a failure', () => {
   // Chunks at 0, 240, 480 and 720 s, as above.
   const SET = { ...SETTINGS, chunkDurationSec: 300, chunkOverlapSec: 60 };
   const attempt = async (kept: KeptParts, faults: ConversationFaults = {}, signal?: AbortSignal) => {
     const c = conversation(SET, faults);
-    const error = await transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm', kept, signal }).then(() => null, (e: unknown) => e);
+    const error = await transcribeToFile(recordingOf([400, 400]), SET, c, { policy: 'generous', kept, signal }).then(() => null, (e: unknown) => e);
     return { ...c, error, starts: c.requests.map((r) => r.startSec) };
   };
 
@@ -499,9 +468,9 @@ describe('a recording that can no longer be read', () => {
   // As ffmpeg.wasm fails: it rejects with a string of its own.
   const deps = (): PipelineDeps => ({ ...fakes().deps, encode: () => Promise.reject('RuntimeError: abort') });
   const run = (blob: Blob) => {
-    const s = sessionOf([100]);
+    const s = recordingOf([100]);
     s.files[0]!.blob = blob;
-    return transcribeSession(s, SETTINGS, deps(), { policy: 'cautious', model: 'm' }).catch((e: unknown) => String(e));
+    return transcribeRecording(s, SETTINGS, deps(), { policy: 'cautious' }).catch((e: unknown) => String(e));
   };
 
   it('is reported as an unreachable microphone', async () => {
@@ -512,13 +481,171 @@ describe('a recording that can no longer be read', () => {
 
   // The mic can be back by the time the encoder's error arrives, so the error's own name counts too.
   it('is recognised by the error of the encoder, also when the file can be read again', async () => {
-    const s = sessionOf([100]);
+    const s = recordingOf([100]);
     const encode = () => Promise.reject("NotFoundError: Failed to execute 'readAsArrayBuffer' on 'FileReaderSync'");
-    await expect(transcribeSession(s, SETTINGS, { ...fakes().deps, encode }, { policy: 'cautious', model: 'm' })).rejects.toThrow(/microphone or its folder/);
+    await expect(transcribeRecording(s, SETTINGS, { ...fakes().deps, encode }, { policy: 'cautious' })).rejects.toThrow(/microphone or its folder/);
   });
 
   it('is not blamed for a failure of the encoder itself', async () => {
-    expect(await run(sessionOf([100]).files[0]!.blob)).toBe('RuntimeError: abort');
+    expect(await run(recordingOf([100]).files[0]!.blob)).toBe('RuntimeError: abort');
+  });
+});
+
+describe('a topic of several recordings', () => {
+  const MODEL = 'gemini-transcribe-1';
+  // 800 s in 300 s chunks with 60 s overlap: chunks at 0, 240, 480 and 720 s of each recording.
+  const SET = { ...SETTINGS, chunkDurationSec: 300, chunkOverlapSec: 60 };
+  let dbs = 0;
+  const store = (dbName = `parts-${dbs++}`) => new PartsStore(dbName, () => new Date('2026-12-28T10:00:00Z'));
+  /** An 800 s recording that starts `min` minutes after nine, with a file of its own. */
+  const at = (min: number, name = `m${min}_orig.wav`, lastModified = 5000): RecordingInput => {
+    const [file] = recordingOf([800]).files;
+    return { files: [{ ...file!, name, blob: new File([file!.blob], name, { lastModified }), startedAtMs: start + min * 60_000 }] };
+  };
+  const run = (recordings: RecordingInput[], parts: PartsStore, faults: ConversationFaults = {}, onProgress?: (p: Progress) => void) => {
+    const c = conversation(SET, faults);
+    return transcribeTopic(recordings, SET, c.deps, { policy: 'generous', parts, onProgress }).then(
+      (done) => ({ ...c, done, error: null }),
+      (error: unknown) => ({ ...c, done: null, error }),
+    );
+  };
+  const finish = (recordings: TranscribedRecording[], target: FinishedTranscript['target'] = { kind: 'new' }, name = 'Kitchen'): FinishedTranscript => ({ name, model: MODEL, recordings, target });
+  const FILE = '2026-12-11_09-00_kitchen_transkript.md';
+  /** Fails the `n`-th request, counted from 1, as a used-up quota or a wrong key does. */
+  const failAt = (n: number): ConversationFaults => {
+    let i = 0;
+    return { fail: () => (++i === n ? 400 : undefined) };
+  };
+
+  it('gives the speakers of each recording labels of their own', async () => {
+    const t = await run([at(0), at(60)], store());
+    const dir = new FakeDir();
+    await writeTranscript(finish(t.done!), dir);
+    const text = dir.files.get(FILE)!;
+    const [one, two] = [text.slice(text.indexOf('## Recording 1'), text.indexOf('## Recording 2')), text.slice(text.indexOf('## Recording 2'))];
+    const labels = (s: string) => [...new Set([...s.matchAll(/\] (\S+):\*\*/g)].map((m) => m[1]))].sort();
+    expect([labels(one!), labels(two!)]).toEqual([['R1-S1', 'R1-S2'], ['R2-S1', 'R2-S2']]);
+  });
+
+  it('says which recording it is working on', async () => {
+    const seen: Progress[] = [];
+    await run([at(0), at(60)], store(), {}, (p) => seen.push(p));
+    expect(seen[0]).toEqual({ step: 'encoding', chunk: 1, of: 4, extra: 0, recording: 1, recordings: 2 });
+    expect(seen.at(-1)).toEqual({ step: 'transcribing', chunk: 4, of: 4, extra: 0, recording: 2, recordings: 2 });
+  });
+
+  it('brings nothing when the second recording fails, and the next run sends only what is missing, also in a new tab', async () => {
+    const parts = store('two-tabs');
+    const first = await run([at(0), at(60)], parts, failAt(6));
+    expect(first.error).toMatchObject({ status: 400 });
+    expect(first.requests).toHaveLength(6);
+    const newTab = store('two-tabs');
+    await newTab.load();
+    const second = await run([at(0), at(60)], newTab);
+    expect(second.requests.map((r) => r.startSec)).toEqual([240, 480, 720]);
+    const whole = await run([at(0), at(60)], store());
+    const read = (r: TranscribedRecording[]) => r.map((x) => x.words.map((w) => [w.speaker, w.text]));
+    expect(read(second.done!)).toEqual(read(whole.done!));
+  });
+
+  it('never uses a part for another recording that started in the same minute', async () => {
+    const parts = store();
+    await run([at(0, 'a_orig.wav')], parts, failAt(4));
+    expect((await run([at(0, 'b_orig.wav')], parts)).requests).toHaveLength(4);
+    expect((await run([at(0, 'a_orig.wav', 6000)], parts)).requests).toHaveLength(4);
+    expect((await run([at(0, 'a_orig.wav')], parts)).requests).toHaveLength(1);
+  });
+
+  describe('writeTranscript', () => {
+    const recorded = async (min: number, name?: string) => (await run([at(min, name)], store())).done!;
+    it('takes a free name for a new topic, and replaces only an empty file, which a failed write leaves behind', async () => {
+      const dir = new FakeDir({ [FILE]: 'my edits' });
+      const done = await recorded(0);
+      expect((await writeTranscript(finish(done), dir)).fileName).toBe('2026-12-11_09-00_kitchen_2_transkript.md');
+      expect((await writeTranscript(finish(done), dir)).fileName).toBe('2026-12-11_09-00_kitchen_3_transkript.md');
+      expect(dir.files.get(FILE)).toBe('my edits');
+      dir.files.set(FILE, '');
+      expect((await writeTranscript(finish(done), dir)).fileName).toBe(FILE);
+    });
+
+    it('extends the file as it is at the moment of writing, so an edit made during the job survives', async () => {
+      const dir = new FakeDir();
+      await writeTranscript(finish(await recorded(0)), dir);
+      const target = await openTarget({ kind: 'extend', fileName: FILE }, [{ name: 'm60_orig.wav' }], dir);
+      const edited = dir.files.get(FILE)!.replaceAll('R1-S1:', 'Anna:');
+      dir.files.set(FILE, edited);
+      const written = await writeTranscript(finish(await recorded(60), target), dir);
+      expect(written).toEqual({ fileName: FILE, sources: ['m0_orig.wav', 'm60_orig.wav'] });
+      expect(dir.files.get(FILE)).toContain('Anna:');
+      expect(dir.files.get(FILE)).toContain('**[00:00:00] R2-S1:**');
+    });
+
+    it('replaces a section and keeps an edit made elsewhere during the job, but not one made in that section', async () => {
+      const dir = new FakeDir();
+      await writeTranscript(finish([...(await recorded(0)), ...(await recorded(60))]), dir);
+      const target = await openTarget({ kind: 'replaceSection', fileName: FILE }, [{ name: 'm60_orig.wav' }], dir);
+      const again = finish(await recorded(60), target);
+      const elsewhere = dir.files.get(FILE)!.replaceAll('R1-S1:', 'Anna:');
+      dir.files.set(FILE, elsewhere);
+      await writeTranscript(again, dir);
+      expect(dir.files.get(FILE)).toBe(elsewhere);
+      const inside = elsewhere.replaceAll('R2-S1:', 'Ben:');
+      dir.files.set(FILE, inside);
+      await expect(writeTranscript(again, dir)).rejects.toThrow(/kitchen_transkript\.md was changed/);
+      expect(dir.files.get(FILE)).toBe(inside);
+    });
+
+    it('replaces a whole file only while it is the one the user agreed to discard', async () => {
+      const old = '---\nmodel: m\nsource_files:\n  - m0_orig.wav\n---\n\nHello\n';
+      const dir = new FakeDir({ 'old_transkript.md': old });
+      const want = { kind: 'replaceFile', fileName: 'old_transkript.md' } as const;
+      await expect(openTarget(want, [{ name: 'other.wav' }], dir)).rejects.toThrow(NotExtendableError);
+      const target = await openTarget(want, [{ name: 'm0_orig.wav' }], dir);
+      const again = finish(await recorded(0), target);
+      dir.files.set('old_transkript.md', `${old}My edit\n`);
+      await expect(writeTranscript(again, dir)).rejects.toThrow(NotExtendableError);
+      dir.files.set('old_transkript.md', old);
+      expect((await writeTranscript(again, dir)).fileName).toBe('old_transkript.md');
+      expect(dir.files.get('old_transkript.md')).toContain('format: topic-1');
+    });
+
+    it('names the file and the reason when it cannot be extended, before and after the job', async () => {
+      const dir = new FakeDir();
+      const files = [{ name: 'm60_orig.wav' }];
+      const done = await recorded(60);
+      const extend = { kind: 'extend', fileName: FILE } as const;
+      await expect(openTarget(extend, files, dir)).rejects.toThrow(`${FILE} is not in the transcripts folder`);
+      await writeTranscript(finish(await recorded(0)), dir);
+      dir.files.set(FILE, `${dir.files.get(FILE)}<<<<<<< HEAD\n`);
+      await expect(openTarget(extend, files, dir)).rejects.toThrow(`${FILE} has unresolved Git conflicts`);
+      await expect(writeTranscript(finish(done, extend), dir)).rejects.toThrow(NotExtendableError);
+    });
+
+    // Decoding it as UTF-8 anyway would write a replacement character in place of every umlaut.
+    it('refuses to rewrite a file in another encoding', async () => {
+      const dir = new FakeDir();
+      await writeTranscript(finish(await recorded(0)), dir);
+      const latin1 = new Blob([Uint8Array.from(dir.files.get(FILE)!.replace('# Kitchen', '# K\u00fcche'), (c) => c.charCodeAt(0))]);
+      const open = dir.getFileHandle.bind(dir);
+      dir.getFileHandle = async (name, o) => ({ ...(await open(name, o)), getFile: async () => latin1 });
+      await expect(openTarget({ kind: 'extend', fileName: FILE }, [{ name: 'm60_orig.wav' }], dir)).rejects.toThrow(/not UTF-8/);
+    });
+
+    it('records the new recordings as transcribed, and every recording of the file in its session', async () => {
+      const dir = new FakeDir();
+      const { store: st, state: read } = conversation(SET);
+      const one = finish(await recorded(60));
+      const file = (await writeTranscript(one, dir)).fileName;
+      await recordTranscript(one, { fileName: file, sources: ['m60_orig.wav'] }, SET, st, new Date('2026-12-12T10:00:00Z'));
+      const before = read().files['m60_orig.wav'];
+      const two = finish(await recorded(0), { kind: 'extend', fileName: file });
+      await recordTranscript(two, await writeTranscript(two, dir), SET, st, new Date('2026-12-13T10:00:00Z'));
+      expect(read().files['m60_orig.wav']).toEqual(before);
+      expect(read().files['m0_orig.wav']).toMatchObject({ status: 'transcribed', outputFile: file, sessionId: '2026-12-11_10-00_kitchen', lastModifiedMs: 5000, errorMessage: null });
+      expect(read().sessions).toEqual({
+        '2026-12-11_10-00_kitchen': { startedAt: new Date(start + 3_600_000).toISOString(), sourceFiles: ['m60_orig.wav', 'm0_orig.wav'], outputFile: file, transcribedAt: '2026-12-13T10:00:00.000Z' },
+      });
+    });
   });
 });
 

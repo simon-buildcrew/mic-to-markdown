@@ -6,18 +6,19 @@
 // small offset of its own.
 
 import { GeminiError } from '../../src/core/geminiClient';
-import type { PipelineDeps, SessionInput } from '../../src/core/pipeline';
+import { recordTranscript, transcribeRecording, writeTranscript, type FinishedTranscript, type PipelineDeps, type RecordingInput, type RecordingOptions } from '../../src/core/pipeline';
 import { serializeState, type StateStore } from '../../src/core/stateStore';
 import type { Word } from '../../src/core/transcript';
 import type { Settings, State } from '../../src/core/types';
 import type { Chunk } from '../../src/core/wavHeader';
 import { parseWavHeader } from '../../src/core/wavHeader';
+import { FakeDir } from './fakeDir';
 import { buildWav } from './wav';
 
 export const personAt = (audioSec: number) => (Math.floor(audioSec / 20) % 2 === 0 ? 'A' : 'B');
 
-/** A session of back-to-back files at 10 Hz, so wall-clock time equals audio time. */
-export function sessionOf(fileSecs: number[]): SessionInput {
+/** A recording of back-to-back files at 10 Hz, so wall-clock time equals audio time. */
+export function recordingOf(fileSecs: number[]): RecordingInput {
   const start = new Date(2026, 11, 11, 9, 0, 0).getTime();
   let at = 0;
   const files = fileSecs.map((sec, i) => {
@@ -26,7 +27,20 @@ export function sessionOf(fileSecs: number[]): SessionInput {
     at += sec;
     return f;
   });
-  return { id: '2026-12-11_09-00', files };
+  return { files };
+}
+
+/** What the app does with one recording: transcribe it, write it as a topic of its own and record its status. */
+export async function transcribeToFile(
+  recording: RecordingInput,
+  settings: Settings,
+  { deps, dir, store }: { deps: PipelineDeps; dir: FakeDir; store: StateStore },
+  opts: RecordingOptions,
+): Promise<string> {
+  const finished: FinishedTranscript = { name: '', model: 'gemini-transcribe-1', recordings: [await transcribeRecording(recording, settings, deps, opts)], target: { kind: 'new' } };
+  const written = await writeTranscript(finished, dir);
+  await recordTranscript(finished, written, settings, store, new Date('2026-12-12T10:00:00.000Z'));
+  return written.fileName;
 }
 
 export interface ConversationFaults {
@@ -48,7 +62,7 @@ export const spokenAt = (sec: number, pauses: [number, number][] = []) => !pause
 
 export function conversation(settings: Settings, faults: ConversationFaults = {}) {
   const requests: { startSec: number; durationSec: number; maxAttempts?: number }[] = [];
-  const written = new Map<string, string>();
+  const dir = new FakeDir();
   let state: State = { schemaVersion: 1, updatedAt: '2026-12-11T00:00:00.000Z', settings, files: {}, sessions: {} };
   const store: StateStore = {
     read: async () => structuredClone(state),
@@ -79,11 +93,8 @@ export function conversation(settings: Settings, faults: ConversationFaults = {}
       }
       return words;
     },
-    writeTranscript: async (fileName, text) => void written.set(fileName, text),
-    store,
-    now: () => new Date('2026-12-12T10:00:00.000Z'),
   };
-  return { deps, requests, transcript: () => [...written.values()][0]!, state: () => state };
+  return { deps, dir, store, requests, transcript: () => [...dir.files.values()][0]!, state: () => state };
 }
 
 const seconds = (clock: string) => clock.split(':').reduce((n, p) => n * 60 + Number(p), 0);
@@ -93,7 +104,7 @@ export function readTranscript(text: string) {
   const words: { sec: number; label: string }[] = [];
   const notes: { fromSec: number; toSec: number; text: string }[] = [];
   for (const line of text.split('\n')) {
-    const turn = line.match(/^\*\*\[[\d:]+\] (S\d+):\*\* (.*)$/);
+    const turn = line.match(/^\*\*\[[\d:]+\] R1-(S\d+):\*\* (.*)$/);
     if (turn) for (const w of turn[2]!.split(' ')) words.push({ sec: Number(w.slice(1)), label: turn[1]! });
     const note = line.match(/^> Note \[([\d:]+)\]: (.*)$/);
     if (note) {

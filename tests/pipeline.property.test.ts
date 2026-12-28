@@ -1,8 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
-import { transcribeSession } from '../src/core/pipeline';
 import { planChunks } from '../src/core/wavHeader';
-import { conversation, personAt, readTranscript, sessionOf, spokenAt } from './fixtures/conversation';
+import { conversation, personAt, readTranscript, recordingOf, spokenAt, transcribeToFile } from './fixtures/conversation';
 
 const FILES = [400, 400];
 const CHUNK_SEC = 300;
@@ -20,7 +19,7 @@ const faults = fc
     failed: fc.option(fc.nat()),
   })
   .map(({ overlapSec, refusedSecs, pauses, drop, failed }) => {
-    const segs = sessionOf(FILES).files.map((f, i) => ({ name: f.name, format: f.header, dataOffset: f.header.dataOffset, dataSize: f.header.dataSize, wallStartSec: i * 400 }));
+    const segs = recordingOf(FILES).files.map((f, i) => ({ name: f.name, format: f.header, dataOffset: f.header.dataOffset, dataSize: f.header.dataSize, wallStartSec: i * 400 }));
     const chunks = planChunks(segs, CHUNK_SEC, overlapSec).filter((c) => c.durationSec >= 70);
     const c = drop ? chunks[drop.chunk % chunks.length]! : undefined;
     const len = c && drop ? Math.min(drop.len, c.durationSec) : 0;
@@ -30,7 +29,7 @@ const faults = fc
     return { overlapSec, refusedSecs, pauses: pauses.map(([a, len]) => [a, a + len] as [number, number]), planned, chunkStart: c?.startSec, chunkDur: c?.durationSec, dropped: [from, from + len] as [number, number], failedChunk };
   });
 
-describe('transcribeSession recovery properties', () => {
+describe('transcribeRecording recovery properties', () => {
   it('keeps every spoken word outside a noted stretch exactly once, in order, under one person per label', async () => {
     await fc.assert(
       fc.asyncProperty(faults, async (f) => {
@@ -41,7 +40,7 @@ describe('transcribeSession recovery properties', () => {
           drop: (r) => (r.startSec === f.chunkStart && r.durationSec === f.chunkDur ? f.dropped : undefined),
           fail: (r) => (r.startSec === f.failedChunk?.startSec && r.durationSec === f.failedChunk.durationSec ? 503 : undefined),
         });
-        await transcribeSession(sessionOf(FILES), settings, c.deps, { policy: 'generous', model: 'm' });
+        await transcribeToFile(recordingOf(FILES), settings, c, { policy: 'generous' });
         const { words, notes } = readTranscript(c.transcript());
         const secs = words.map((w) => w.sec);
 

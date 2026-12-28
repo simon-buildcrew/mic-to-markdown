@@ -82,9 +82,6 @@ it(
           await commands.writeFile(path, JSON.stringify(record, null, 2));
         }
       },
-      writeTranscript: async () => {},
-      store: { read: async () => null, write: async () => {} },
-      now: () => new Date(),
     };
 
     try {

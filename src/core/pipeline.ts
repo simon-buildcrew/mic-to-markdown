@@ -1,27 +1,32 @@
-// Runs one session from WAV files to a written transcript: plan the chunks, then per chunk cut, encode and
-// transcribe, then assemble the words, write the transcript, and only then record the session in the state.
+// Runs recordings from WAV files to a written transcript: per recording plan the chunks, cut, encode and transcribe
+// each, and assemble the words; then write them into the topic's file, and only then record them in the state.
 //
 // The transcript is written before the state. A crash or cancel between the two leaves a transcript the state
 // does not know about, which reconcileFromTranscripts repairs; the reverse order could mark a recording as
 // transcribed with no transcript anywhere, and the cleanup would then delete it.
 
-import { isGone, isNotFound, MIC_UNREACHABLE, type DirHandle } from './fs';
+import { isGone, isNotFound, MIC_UNREACHABLE, readExactly, type DirHandle } from './fs';
 import { GeminiError, MAX_ATTEMPTS, isRefusal, transcribeChunk, type FetchFn, type RetryEvents, type TranscriptionOptions } from './geminiClient';
-import { renderMarkdown } from './markdown';
+import {
+  checkExtendable,
+  extendTopic,
+  NotExtendableError,
+  parseTranscript,
+  renderTopic,
+  replaceSection,
+  sectionText,
+  topicFileName,
+  type TopicMeta,
+  type TopicRecording,
+} from './markdown';
+import { partsKey, recordingKey, type FileId, type PartsStore } from './partsStore';
 import type { StateStore } from './stateStore';
 import { assembleTranscript, firstAppearance, keptWords, linkPair, sameWord, toWall, type ChunkWords, type LinkPolicy, type Word } from './transcript';
 import type { Settings, State } from './types';
 import { chunkBlob, planChunks, subChunk, type Chunk, type Segment, type WavHeader } from './wavHeader';
 
-export class TranscriptExistsError extends Error {
-  constructor(readonly fileName: string) {
-    super(`${fileName} already exists`);
-  }
-}
-
-export interface SessionInput {
-  id: string;
-  /** In recording order. */
+/** One recording's files, in the order they were recorded. */
+export interface RecordingInput {
   files: { name: string; blob: Blob; header: WavHeader; startedAtMs: number }[];
 }
 
@@ -32,10 +37,6 @@ export interface PipelineDeps {
    * request answered 429, 5xx or not at all. `geminiTranscriber` forwards it.
    */
   transcribe(mp3: Uint8Array, chunk: Chunk, signal?: AbortSignal, opts?: { maxAttempts: number }): Promise<Word[]>;
-  /** Throws TranscriptExistsError rather than replace a transcript, unless built to overwrite. */
-  writeTranscript(fileName: string, text: string): Promise<void>;
-  store: StateStore;
-  now(): Date;
 }
 
 /**
@@ -60,8 +61,16 @@ const MAX_EXTRA_REQUESTS = 16;
  */
 const EXTRA_MAX_ATTEMPTS = 4;
 
-/** What a session is doing. `extra` counts a chunk's further requests; it is 0 for its first. */
-export type Progress = { step: 'encoding' | 'transcribing'; chunk: number; of: number; extra: number } | { step: 'writing' };
+/** What a recording is doing. `extra` counts a chunk's further requests; it is 0 for its first. */
+export interface ChunkProgress {
+  step: 'encoding' | 'transcribing';
+  chunk: number;
+  of: number;
+  extra: number;
+}
+
+/** What a topic is doing: `recording` is the number of the current one, out of `recordings`. */
+export type Progress = (ChunkProgress & { recording: number; recordings: number }) | { step: 'writing' };
 
 /** A stretch of a chunk the transcript lacks, with the note that says so. Times are seconds into `piece`. */
 export interface Gap {
@@ -98,10 +107,16 @@ export interface Part {
 }
 
 /**
- * What earlier runs of a session got, by chunk index, so that a run continues where the last one ended. It fits
- * only a session with the same files, settings and policy.
+ * What earlier runs of a recording got, by chunk index, so that a run continues where the last one ended. It fits
+ * only a recording with the same files, settings and policy.
  */
 export type KeptParts = Map<number, Part>;
+
+/** Where a run finds those parts and puts its own. `set` may resolve once the part is stored; a `KeptParts` does as well. */
+export interface RecordingParts {
+  get(chunk: number): Part | undefined;
+  set(chunk: number, part: Part): unknown;
+}
 
 /** How much of a part is missing because Gemini failed a request, in seconds. */
 const failedSec = (p: Part) => p.holes.reduce((n, h) => (h.why === 'failed' ? n + h.toSec - h.fromSec : n), 0);
@@ -195,7 +210,7 @@ async function readable(blobs: Map<string, Blob>, piece: Chunk): Promise<boolean
  *   and a span whose request would be the whole piece is only noted: identical audio gets an identical answer.
  * - A further request that fails leaves its stretch out with a note. The chunk's first request does so only
  *   when its error is `transient` (503, 429, the network, after the client's retries); then the note covers
- *   the whole chunk. Any other error on the first request fails the session, since every request of the same
+ *   the whole chunk. Any other error on the first request fails the recording, since every request of the same
  *   audio would fail alike.
  *
  * A further request's speakers are mapped onto the chunk's by `linkPair` over the audio both heard. One that
@@ -361,79 +376,46 @@ export function notesOf(chunk: Chunk, index: number, noWords: boolean, holes: Ho
   });
 }
 
-/** A session's transcript with what the state records about it, so that it can be saved later or again. */
-export interface FinishedTranscript {
-  sessionId: string;
-  startedAtMs: number;
-  fileName: string;
-  text: string;
-  model: string;
-  files: {
-    name: string;
-    /** Size and modified time of the file that was transcribed: the cleanup trusts the status only while the
-     * file on the mic still has them. */
-    sizeBytes: number;
-    lastModifiedMs?: number;
-    durationSec: number;
-    /** The notes of the stretches in this file that the transcript lacks; the cleanup asks before deleting a
-     * file that has one. */
-    note: string | null;
-  }[];
+/** A recording file with what the state records about it. */
+export interface TranscribedFile extends FileId {
+  /** With `lastModifiedMs`, of the file that was transcribed: the cleanup trusts the status only while the file on
+   * the mic still has them. */
+  sizeBytes: number;
+  durationSec: number;
+  /** The notes of the stretches in this file that the transcript lacks; the cleanup asks before deleting a file
+   * that has one. */
+  note: string | null;
 }
 
-/** Marks a transcript's recordings as transcribed. Call it only once the transcript is written. */
-export async function recordTranscript(t: FinishedTranscript, settings: Settings, store: StateStore, at: Date): Promise<void> {
-  const now = at.toISOString();
-  const state: State = (await store.read()) ?? { schemaVersion: 1, updatedAt: now, settings, files: {}, sessions: {} };
-  for (const f of t.files) {
-    const prev = state.files[f.name];
-    state.files[f.name] = {
-      ...prev,
-      sizeBytes: f.sizeBytes,
-      lastModifiedMs: f.lastModifiedMs ?? prev?.lastModifiedMs ?? 0,
-      durationSec: f.durationSec,
-      status: 'transcribed',
-      sessionId: t.sessionId,
-      transcribedAt: now,
-      outputFile: t.fileName,
-      model: t.model,
-      postProcessed: false,
-      errorMessage: f.note,
-    };
-  }
-  state.sessions[t.sessionId] = {
-    startedAt: new Date(t.startedAtMs).toISOString(),
-    sourceFiles: t.files.map((f) => f.name),
-    outputFile: t.fileName,
-    transcribedAt: now,
-  };
-  state.updatedAt = now;
-  await store.write(state);
+export interface TranscribedRecording extends TopicRecording {
+  files: TranscribedFile[];
 }
 
-/**
- * - `kept`: finished chunks in it are not sent again; every chunk this run gets is added to it, also when the run
- *   then fails or is cancelled.
- * - `onFinished`: called with the transcript before it is written, so that it outlives a failed write.
- */
-export async function transcribeSession(
-  s: SessionInput,
-  settings: Settings,
-  deps: PipelineDeps,
-  opts: { policy: LinkPolicy; model: string; signal?: AbortSignal; onProgress?: (p: Progress) => void; kept?: KeptParts; onFinished?: (t: FinishedTranscript) => void },
-): Promise<{ fileName: string }> {
+export interface RecordingOptions {
+  policy: LinkPolicy;
+  signal?: AbortSignal;
+  onProgress?: (p: ChunkProgress) => void;
+  /**
+   * Finished chunks in it are not sent again; every chunk this run gets is added to it, also when the run then
+   * fails or is cancelled.
+   */
+  kept?: RecordingParts;
+}
+
+/** Transcribes one recording. It writes nothing. */
+export async function transcribeRecording(r: RecordingInput, settings: Settings, deps: PipelineDeps, opts: RecordingOptions): Promise<TranscribedRecording> {
   const { signal, kept = new Map() as KeptParts } = opts;
-  const first = s.files[0];
-  if (!first) throw new Error(`session ${s.id} has no files`);
+  const first = r.files[0];
+  if (!first) throw new Error('a recording without files');
 
-  const segments: Segment[] = s.files.map((f) => ({
+  const segments: Segment[] = r.files.map((f) => ({
     name: f.name,
     format: f.header,
     dataOffset: f.header.dataOffset,
     dataSize: f.header.dataSize,
     wallStartSec: (f.startedAtMs - first.startedAtMs) / 1000,
   }));
-  const blobs = new Map(s.files.map((f) => [f.name, f.blob]));
+  const blobs = new Map(r.files.map((f) => [f.name, f.blob]));
   const chunks = planChunks(segments, settings.chunkDurationSec, settings.chunkOverlapSec);
 
   const parts: Part[] = [];
@@ -447,7 +429,7 @@ export async function transcribeSession(
     const part = await recoverChunk(chunk, { blobs, overlapSec: settings.chunkOverlapSec, deps, policy: opts.policy, signal, onRequest });
     // Sent again after a failed request, a chunk can fail worse than before.
     const best = earlier && failedSec(earlier) < failedSec(part) ? earlier : part;
-    kept.set(i, best);
+    await kept.set(i, best);
     parts.push(best);
   }
   signal?.throwIfAborted();
@@ -457,7 +439,7 @@ export async function transcribeSession(
   const failed = parts.flatMap((p) => p.holes).find((h) => h.why === 'failed');
   if (failed && transcribed.every((cw) => cw.words.length === 0)) {
     const why = failed.status ? `HTTP ${failed.status}` : 'no response';
-    throw new GeminiError(`Gemini transcribed no word of the session (${why}); nothing was written.`, failed.status, undefined, true);
+    throw new GeminiError(`Gemini transcribed no word of the recording (${why}); nothing was written.`, failed.status, undefined, true);
   }
 
   const warnings: { atSec: number; text: string }[] = [];
@@ -479,37 +461,174 @@ export async function transcribeSession(
   }
 
   const { words, links } = assembleTranscript(transcribed, { policy: opts.policy });
-  const last = s.files[s.files.length - 1]!;
-  const { fileName, text } = renderMarkdown(
-    {
-      id: s.id,
-      startedAtMs: first.startedAtMs,
-      endedAtMs: last.startedAtMs + last.header.durationSec * 1000,
-      sourceFiles: s.files.map((f) => f.name),
-    },
-    words,
-    { model: opts.model, postProcessed: false, links, warnings },
-  );
-
-  const finished: FinishedTranscript = {
-    sessionId: s.id,
+  return {
     startedAtMs: first.startedAtMs,
-    fileName,
-    text,
-    model: opts.model,
-    files: s.files.map((f) => ({
-      name: f.name,
-      sizeBytes: f.blob.size,
-      lastModifiedMs: f.blob instanceof File ? f.blob.lastModified : undefined,
-      durationSec: f.header.durationSec,
-      note: notes.get(f.name) ?? null,
-    })),
+    endedAtMs: Math.max(...r.files.map((f) => f.startedAtMs + f.header.durationSec * 1000)),
+    words,
+    links,
+    warnings,
+    files: r.files.map((f) => ({ ...fileId(f), durationSec: f.header.durationSec, note: notes.get(f.name) ?? null })),
   };
-  opts.onFinished?.(finished);
-  opts.onProgress?.({ step: 'writing' });
-  await deps.writeTranscript(fileName, text);
-  await recordTranscript(finished, settings, deps.store, deps.now());
-  return { fileName };
+}
+
+const fileId = ({ name, blob }: RecordingInput['files'][number]): FileId => ({
+  name,
+  sizeBytes: blob.size,
+  lastModifiedMs: blob instanceof File ? blob.lastModified : undefined,
+});
+
+/**
+ * Transcribes a topic's recordings one after another. The first one that fails ends the run; `parts` keeps what is
+ * finished, so the next run sends only what is missing.
+ */
+export async function transcribeTopic(
+  recordings: RecordingInput[],
+  settings: Settings,
+  deps: PipelineDeps,
+  opts: { policy: LinkPolicy; parts: PartsStore; signal?: AbortSignal; onProgress?: (p: Progress) => void },
+): Promise<TranscribedRecording[]> {
+  const done: TranscribedRecording[] = [];
+  for (const [i, r] of recordings.entries()) {
+    done.push(
+      await transcribeRecording(r, settings, deps, {
+        policy: opts.policy,
+        signal: opts.signal,
+        kept: opts.parts.of(partsKey(recordingKey(r.files.map(fileId)), settings)),
+        onProgress: (p) => opts.onProgress?.({ ...p, recording: i + 1, recordings: recordings.length }),
+      }),
+    );
+  }
+  return done;
+}
+
+/** Where a transcript goes: into a new file, to the end of a file, or into the place of a section or of a whole file. */
+export type Destination = { kind: 'new' } | { kind: 'extend' | 'replaceSection' | 'replaceFile'; fileName: string };
+
+/** A destination that was looked at. `discards` is the text it replaces; when that has changed, nothing is written. */
+export type Target = { kind: 'new' } | { kind: 'extend'; fileName: string } | { kind: 'replaceSection' | 'replaceFile'; fileName: string; discards: string };
+
+/**
+ * Recordings that are transcribed but not yet written. The text is made only when it is written, because the file it
+ * goes into may have changed since.
+ */
+export interface FinishedTranscript extends TopicMeta {
+  recordings: TranscribedRecording[];
+  target: Target;
+}
+
+/** Puts the file's name before the reason that `markdown.ts` gives. */
+function about<T>(fileName: string, run: () => T): T {
+  try {
+    return run();
+  } catch (e) {
+    throw e instanceof NotExtendableError ? new NotExtendableError(`${fileName} ${e.message}.`) : e;
+  }
+}
+
+/** The text of a transcript that is about to be changed, every byte of it. */
+async function currentText(dir: DirHandle, fileName: string): Promise<string> {
+  let text: string | null;
+  try {
+    text = await readExactly(dir, fileName);
+  } catch (e) {
+    if (isNotFound(e)) throw new NotExtendableError(`${fileName} is not in the transcripts folder.`);
+    throw e;
+  }
+  if (text === null) throw new NotExtendableError(`${fileName} is not UTF-8 text.`);
+  return text;
+}
+
+/**
+ * Looks at the file a transcript is meant for, before anything is sent. Throws `NotExtendableError` when the
+ * recording with these files cannot go there.
+ */
+export async function openTarget(want: Destination, files: { name: string }[], dir: DirHandle): Promise<Target> {
+  if (want.kind === 'new') return { kind: 'new' };
+  const { kind, fileName } = want;
+  const text = await currentText(dir, fileName);
+  return about(fileName, () => {
+    if (kind === 'extend') {
+      checkExtendable(text, files);
+      return { kind, fileName };
+    }
+    if (kind === 'replaceSection') return { kind, fileName, discards: sectionText(text, files) };
+    if (parseTranscript(text).sources.some((s) => !files.some((f) => f.name === s.name))) throw new NotExtendableError('also covers other recordings');
+    return { kind, fileName, discards: text };
+  });
+}
+
+function textFor({ target, recordings, ...topic }: FinishedTranscript, old: string): string {
+  if (target.kind === 'extend') return extendTopic(old, recordings);
+  if (target.kind === 'new') return renderTopic(topic, recordings);
+  const files = recordings.flatMap((r) => r.files);
+  if ((target.kind === 'replaceFile' ? old : sectionText(old, files)) !== target.discards) {
+    throw new NotExtendableError('was changed while the recording was transcribed');
+  }
+  return target.kind === 'replaceFile' ? renderTopic(topic, recordings) : replaceSection(old, recordings[0]!);
+}
+
+export interface WrittenTranscript {
+  fileName: string;
+  /** Every recording file the transcript now covers. */
+  sources: string[];
+}
+
+/**
+ * Writes a finished transcript. A new one never replaces a file; it takes the first free name. Throws
+ * `NotExtendableError` when the file it was meant for can no longer take it.
+ */
+export async function writeTranscript(finished: FinishedTranscript, dir: DirHandle): Promise<WrittenTranscript> {
+  const { target, recordings } = finished;
+  let fileName: string;
+  let text: string;
+  if (target.kind === 'new') {
+    let n = 1;
+    do fileName = topicFileName(finished, recordings, n++);
+    while (await transcriptExists(dir, fileName));
+    text = textFor(finished, '');
+  } else {
+    fileName = target.fileName;
+    const old = await currentText(dir, fileName);
+    text = about(fileName, () => textFor(finished, old));
+  }
+  const w = await (await dir.getFileHandle(fileName, { create: true })).createWritable();
+  await w.write(text);
+  await w.close();
+  return { fileName, sources: parseTranscript(text).sources.map((s) => s.name) };
+}
+
+/** Marks the new recordings of a transcript as transcribed. Call it only once the transcript is written. */
+export async function recordTranscript(finished: FinishedTranscript, written: WrittenTranscript, settings: Settings, store: StateStore, at: Date): Promise<void> {
+  const { fileName, sources } = written;
+  const now = at.toISOString();
+  const state: State = (await store.read()) ?? { schemaVersion: 1, updatedAt: now, settings, files: {}, sessions: {} };
+  const id = fileName.replace(/_transkript\.md$/, '');
+  for (const f of finished.recordings.flatMap((r) => r.files)) {
+    const prev = state.files[f.name];
+    state.files[f.name] = {
+      ...prev,
+      sizeBytes: f.sizeBytes,
+      lastModifiedMs: f.lastModifiedMs ?? prev?.lastModifiedMs ?? 0,
+      durationSec: f.durationSec,
+      status: 'transcribed',
+      sessionId: id,
+      transcribedAt: now,
+      outputFile: fileName,
+      model: finished.model,
+      postProcessed: false,
+      errorMessage: f.note,
+    };
+  }
+  // A file that was added to keeps the start it was first written with, as its `date` does.
+  const earlier = finished.target.kind === 'new' ? undefined : state.sessions[id];
+  state.sessions[id] = {
+    startedAt: earlier?.startedAt ?? new Date(Math.min(...finished.recordings.map((r) => r.startedAtMs))).toISOString(),
+    sourceFiles: sources,
+    outputFile: fileName,
+    transcribedAt: now,
+  };
+  state.updatedAt = now;
+  await store.write(state);
 }
 
 /** Whether the folder holds this transcript. An empty file does not count: a failed write leaves one behind. */
@@ -520,16 +639,6 @@ export async function transcriptExists(dir: DirHandle, fileName: string): Promis
     if (isNotFound(e)) return false;
     throw e;
   }
-}
-
-/** Writes transcripts into the connected workspace folder. */
-export function workspaceWriter(dir: DirHandle, opts: { overwrite?: boolean } = {}) {
-  return async (fileName: string, text: string): Promise<void> => {
-    if (!opts.overwrite && (await transcriptExists(dir, fileName))) throw new TranscriptExistsError(fileName);
-    const w = await (await dir.getFileHandle(fileName, { create: true })).createWritable();
-    await w.write(text);
-    await w.close();
-  };
 }
 
 /**
