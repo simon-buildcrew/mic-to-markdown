@@ -3,7 +3,7 @@
 import { css, html, LitElement, nothing, type TemplateResult } from 'lit';
 import { errorText } from '../core/errorText';
 import { spanOf } from '../core/sessionGrouper';
-import { browserDeps, isSupported, loadKey, pickFolder, reconnectFolder, rememberedFolder, saveKey, ScreenLock, type FolderKind } from './browser';
+import { browserDeps, browserFileActions, isSupported, loadKey, pickFolder, reconnectFolder, rememberedFolder, saveKey, ScreenLock, type FolderKind } from './browser';
 import './day-lanes';
 import type { DayLanes } from './day-lanes';
 import { AppModel, type MicDir } from './model';
@@ -12,7 +12,7 @@ import { Screen } from './screen';
 import { barStyles, selectionBar } from './selection-bar';
 import { shared } from './styles';
 import { plural, spanText } from './texts';
-import { jobView, topicList, topicStyles, unsavedView, whenText } from './topic-list';
+import { jobView, otherTranscripts, topicList, topicStyles, unsavedView, whenText } from './topic-list';
 import { updates } from './updates';
 
 const FOLDERS = {
@@ -32,7 +32,7 @@ const isTyping = (e: Event) => e.composedPath()[0] instanceof HTMLInputElement &
 
 export class MicApp extends LitElement {
   private readonly model = new AppModel(browserDeps());
-  private readonly view = new Screen(this.model, () => this.requestUpdate());
+  private readonly view = new Screen(this.model, () => this.requestUpdate(), browserFileActions());
   private readonly screenLock = new ScreenLock();
   /** Remembered folders the browser has not allowed again yet. */
   private waiting: Partial<Record<FolderKind, FileSystemDirectoryHandle>> = {};
@@ -199,7 +199,7 @@ export class MicApp extends LitElement {
             ? html`<p class="hint">Recordings from <b>${this.nameOf('mic')}</b>. Transcripts go to <b>${this.nameOf('workspace')}</b>. Gemini key saved. <button class="quiet" @click=${() => this.toggleSetup(true)}>Change</button></p>`
             : html`<p class="hint">Turns microphone recordings into Markdown transcripts. The audio goes from this browser straight to Google’s Gemini, and nowhere else.</p>`}
         </div>
-        ${isSetUp && !this.setupOpen ? nothing : this.setup(isSetUp)} ${this.folderError ? html`<p class="error" role="alert">${this.folderError}</p>` : nothing} ${this.recordings()}
+        ${isSetUp && !this.setupOpen ? nothing : this.setup(isSetUp)} ${this.folderError ? html`<p class="error" role="alert">${this.folderError}</p>` : nothing} ${this.recordings()} ${otherTranscripts(this.view)}
       </main>
       ${selectionBar(this.view)}
       <p class="sr" role="status">${this.view.said}</p>
@@ -265,7 +265,8 @@ export class MicApp extends LitElement {
   private recordings(): TemplateResult | typeof nothing {
     const m = this.model;
     const s = this.view;
-    if (!m.mic) return nothing;
+    const errors = [...(m.draftsError ? [m.draftsError] : []), ...m.statusErrors].map((e) => html`<p class="error" role="alert">${e}</p>`);
+    if (!m.mic) return html`${errors}`;
     const listed = s.recordings.length > 0;
     const homeless = s.unsavedOf(undefined);
     return html`
@@ -279,7 +280,7 @@ export class MicApp extends LitElement {
           </div>
         </div>
         ${m.scanError ? html`<p class="error" role="alert">The recordings folder could not be read: ${m.scanError}</p>` : nothing}
-        ${[...(m.draftsError ? [m.draftsError] : []), ...m.statusErrors].map((e) => html`<p class="error" role="alert">${e}</p>`)}
+        ${errors}
         ${s.homelessJobs.map(([id, job]) => {
           const spans = job.recordings.flatMap((k) => s.recording(k)?.session ?? []).map(spanOf);
           return html`<div class="card homeless"><h3>${spans.length ? whenText(spans) : id}</h3>${jobView(s, id, job)}</div>`;

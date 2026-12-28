@@ -1405,6 +1405,12 @@ describe('transcripts without a recording', () => {
     expect(model.statusErrors).toEqual([]);
   });
 
+  it('do not include the empty file that a failed write leaves behind', async () => {
+    const model = alone(new FakeDir({ [TRANSCRIPT]: '', [OLD]: doc('gone.wav') }));
+    await model.scan();
+    expect(others(model)).toEqual([OLD]);
+  });
+
   it('do not lose the news of a job that ends while the microphone cannot be read', async () => {
     const t = await setup();
     await start(t.model, MORNING);

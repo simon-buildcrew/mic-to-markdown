@@ -41,7 +41,7 @@ async function setup(more: Tree = {}) {
   model.setMic(fakeMic(tree));
   model.setWorkspace(folder);
   await model.scan();
-  const screen: Screen = new Screen(model, () => screen.refresh());
+  const screen: Screen = new Screen(model, () => screen.refresh(), { canShare: false, copy: async () => {}, share: async () => {}, download: () => {} });
   model.addEventListener('change', () => screen.refresh());
   screen.refresh();
   const [a, b, c] = NAMES.map((n) => model.recordings.find((r) => r.session.files[0]!.name === n)!.key) as [string, string, string];

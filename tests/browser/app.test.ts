@@ -86,6 +86,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   document.body.replaceChildren();
+  for (const name of ['canShare', 'share']) Reflect.deleteProperty(navigator, name);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -478,4 +479,65 @@ it('goes on to the bar with Enter when there is no name to type', async () => {
   await expect.poll(focused).toMatch(/^Sun 27 Dec, 09:00/);
   await userEvent.keyboard('{Enter}');
   await expect.poll(focused).toBe('Selection');
+});
+
+/** The three buttons of one transcript. */
+const waysOut = (name: string) => page.getByRole('group', { name });
+const canShare = (answer: boolean | undefined) => {
+  const share = vi.fn(async (_: ShareData) => {});
+  Object.defineProperty(navigator, 'canShare', { configurable: true, value: answer === undefined ? undefined : (data: ShareData) => answer && data.files![0]!.name.endsWith('.txt') && data.files![0]!.type === 'text/plain' });
+  Object.defineProperty(navigator, 'share', { configurable: true, value: share });
+  return share;
+};
+
+it('offers a transcript to copy, share and download, and lists it apart while its recording is away', async () => {
+  const share = canShare(true);
+  const copied = vi.spyOn(navigator.clipboard, 'write').mockImplementation(async ([item]) => void (await item!.getType('text/plain')));
+  let link: HTMLAnchorElement | undefined;
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    link = this;
+  });
+  await write(target, TRANSCRIPT, EARLIER);
+  open();
+  await button('Choose transcripts folder').click();
+  // Before any microphone was chosen.
+  const others = page.getByRole('region', { name: 'Transcripts without a recording' });
+  await expect.element(others.getByRole('heading', { name: 'Transcript 2026-12-27 09:00' })).toBeVisible();
+  await others.getByRole('button', { name: 'Copy' }).click();
+  await expect.element(page.getByText('Copied.')).toBeVisible();
+  expect(await (await copied.mock.calls[0]![0][0]!.getType('text/plain')).text()).toBe(EARLIER);
+
+  await button('Choose recordings folder').click();
+  await expect.element(recording()).toBeVisible();
+  await expect.element(others).not.toBeInTheDocument();
+  const buttons = waysOut(TRANSCRIPT);
+  await write(target, TRANSCRIPT, `${EARLIER}\nAdded by hand.\n`);
+  await buttons.getByRole('button', { name: 'Download' }).click();
+  await expect.element(page.getByText('Downloaded.')).toBeVisible();
+  expect(link!.download).toBe(TRANSCRIPT);
+  expect(await (await fetch(link!.href)).text()).toMatch(/Added by hand\.\n$/);
+  await buttons.getByRole('button', { name: 'Share' }).click();
+  await vi.waitFor(() => expect(share).toHaveBeenCalledTimes(1));
+  expect(await share.mock.calls[0]![0].files![0]!.text()).toMatch(/Added by hand\.\n$/);
+  await expect.element(page.getByText('Downloaded.')).not.toBeInTheDocument();
+
+  await target.removeEntry(TRANSCRIPT);
+  await buttons.getByRole('button', { name: 'Copy' }).click();
+  await expect.element(page.getByRole('alert')).toHaveTextContent(`${TRANSCRIPT} is no longer in the transcripts folder, or the folder is not reachable.`);
+});
+
+it.each([['refuses text files', false], ['has no canShare', undefined]] as const)('has no Share button in a browser that %s', async (_, answer) => {
+  canShare(answer);
+  await write(target, TRANSCRIPT, EARLIER);
+  open();
+  await chooseFolders();
+  await expect.element(waysOut(TRANSCRIPT).getByRole('button', { name: 'Copy' })).toBeVisible();
+  await expect.element(waysOut(TRANSCRIPT).getByRole('button', { name: 'Share' })).not.toBeInTheDocument();
+});
+
+it('names a transcripts folder that cannot be read when there is no microphone', async () => {
+  await (await navigator.storage.getDirectory()).removeEntry(target.name, { recursive: true });
+  open();
+  await button('Choose transcripts folder').click();
+  await expect.element(page.getByText(/The transcripts folder could not be read/)).toBeVisible();
 });

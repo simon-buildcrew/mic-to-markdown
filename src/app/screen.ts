@@ -11,6 +11,7 @@ import { Player, type Stretch } from './player';
 import { collect, include, isCollected, keepOnly, NOTHING, range, release, toggle, type Candidate, type Selection } from './selection';
 import { plural } from './texts';
 import { isShort, suggestGroups } from './topics';
+import { WaysOut, type FileActions } from './ways-out';
 
 export const secondsOf = ({ session }: RecordingView) => spanOf(session).durationSec;
 const isActive = (job: Job | undefined) => job?.state === 'queued' || job?.state === 'running';
@@ -20,6 +21,7 @@ export type Focus = 'name' | 'bar';
 
 export class Screen {
   readonly player = new Player();
+  readonly waysOut: WaysOut;
   selection: Selection = NOTHING;
   /** The name typed for the selection. */
   name = '';
@@ -50,7 +52,9 @@ export class Screen {
   constructor(
     readonly model: AppModel,
     private readonly redraw: () => void,
+    readonly files: FileActions,
   ) {
+    this.waysOut = new WaysOut(() => model.workspace, files, redraw);
     this.player.addEventListener('change', redraw);
   }
 

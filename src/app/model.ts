@@ -194,7 +194,7 @@ export class AppModel extends EventTarget {
   /** The transcripts in the folder that cover no recording in the list, newest first by their names. */
   get otherTranscripts(): { fileName: string; title: string | null }[] {
     return this.transcriptFiles
-      .filter((f) => !this.transcripts.some((t) => t.id === f.fileName))
+      .filter((f) => !f.isEmpty && !this.transcripts.some((t) => t.id === f.fileName))
       .map(({ fileName, title }) => ({ fileName, title }))
       .sort((a, b) => (a.fileName < b.fileName ? 1 : -1));
   }

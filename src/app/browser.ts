@@ -1,4 +1,5 @@
-// What the app takes from the browser: the folder pickers, the remembered folders and key, and the wake lock.
+// What the app takes from the browser: the folder pickers, the remembered folders and key, the clipboard, the share
+// menu, downloads, and the wake lock.
 
 import coreURL from '@ffmpeg/core?url';
 import wasmURL from '@ffmpeg/core/wasm?url';
@@ -8,6 +9,7 @@ import { PartsStore } from '../core/partsStore';
 import { fallbackStore } from '../core/stateStore';
 import type { AppDeps, MicDir } from './model';
 import { topicStore } from './topicStore';
+import type { FileActions } from './ways-out';
 
 export type FolderKind = 'mic' | 'workspace';
 
@@ -58,6 +60,23 @@ export function browserDeps(): AppDeps {
     openStore: (mic: MicDir) => fallbackStore(mic, 'mic-to-markdown-state'),
     parts: new PartsStore('mic-to-markdown-parts', now),
     topics: topicStore('mic-to-markdown-topics'),
+  };
+}
+
+export function browserFileActions(): FileActions {
+  // Some browsers have `share` without `canShare`, and then share no files.
+  const canShare = !!navigator.share && !!navigator.canShare?.({ files: [new File(['text'], 'transcript.txt', { type: 'text/plain' })] });
+  return {
+    canShare,
+    copy: async (text) => navigator.clipboard.write([new ClipboardItem({ 'text/plain': text.then((t) => new Blob([t], { type: 'text/plain' })) })]),
+    share: (file) => navigator.share({ files: [file] }),
+    download(fileName, file) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(file);
+      a.download = fileName;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    },
   };
 }
 

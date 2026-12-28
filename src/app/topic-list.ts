@@ -100,11 +100,7 @@ export function unsavedView(s: Screen, key: string, u: Unsaved): TemplateResult 
   const meantFor = target.kind === 'new' ? undefined : target.fileName;
   const canSave = model.canSave(key);
   const download = () => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
-    a.download = fileName;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    s.files.download(fileName, new Blob([text], { type: 'text/markdown' }));
     model.markDownloaded(key);
   };
   return html`
@@ -121,6 +117,20 @@ export function unsavedView(s: Screen, key: string, u: Unsaved): TemplateResult 
       ${meantFor ? html`<button ?disabled=${!canSave} @click=${() => void model.saveAgain(key, { asNew: true })}>Save as a new file</button>` : nothing}
       <button @click=${download}>Download it</button>
     </div>
+  `;
+}
+
+/** The buttons that pass on a transcript of the folder, and what came of the latest press. */
+function waysOutView({ waysOut }: Screen, fileName: string): TemplateResult {
+  const outcome = waysOut.outcomeOf(fileName);
+  return html`
+    <div class="actions" role="group" aria-label=${fileName}>
+      <button @click=${once(() => void waysOut.copy(fileName))}>Copy</button>
+      ${waysOut.canShare ? html`<button @click=${once(() => void waysOut.share(fileName))}>Share</button>` : nothing}
+      <button @click=${once(() => void waysOut.download(fileName))}>Download</button>
+      <span class="hint" role="status">${outcome && !outcome.isError ? outcome.text : nothing}</span>
+    </div>
+    ${outcome?.isError ? html`<p class="error" role="alert">${outcome.text}</p>` : nothing}
   `;
 }
 
@@ -206,6 +216,7 @@ export function topicCard(s: Screen, t: Topic, inBar = false): TemplateResult {
     <p class="hint">${plural(t.recordings.length, 'recording')}, ${lengthText(sum(t.recordings))}. ${whenText(t.recordings)}</p>
     <ul class="chips" aria-label=${`Recordings of topic ${t.letter}`}>${t.recordings.map((r) => chip(s, t, r, severalDays, locked))}</ul>
     ${files ? html`<p class="file">${files}</p>` : nothing}
+    ${t.transcript ? waysOutView(s, t.transcript.id) : nothing}
     ${gapsView(s, t.transcript?.gaps ?? [], inBar)}
     ${missing.length
       ? html`<p class="warning">${missing.length === 1 ? 'A recording of this topic is not on the microphone, or its file has changed. Transcribe the topic when it is back, or take it out.' : `${missing.length} recordings of this topic are not on the microphone, or their files have changed. Transcribe the topic when they are back, or take them out.`}</p>`
@@ -245,6 +256,25 @@ export function topicList(s: Screen): TemplateResult | typeof nothing {
             ? html`<li class="card is-open topic-${t.n % 6}"><div class="head">${badge(t)}<div class="what"><h3>${t.label}</h3></div><span class="hint">Open below</span></div></li>`
             : html`<li class="card topic-${t.n % 6}">${topicCard(s, t)}</li>`,
         )}
+      </ul>
+    </section>
+  `;
+}
+
+/** The transcripts of the folder that no topic shows, because their recordings are not on the microphone. */
+export function otherTranscripts(s: Screen): TemplateResult | typeof nothing {
+  const { otherTranscripts: files, scanned } = s.model;
+  if (files.length === 0) return nothing;
+  return html`
+    <section aria-labelledby="others">
+      <h2 id="others">Transcripts without a recording</h2>
+      <p class="hint">${scanned ? 'Their recordings are not on the microphone.' : 'The microphone is not connected, so all files of the transcripts folder are here.'}</p>
+      <ul class="topics">
+        ${repeat(files, (f) => f.fileName, ({ fileName, title }) => html`<li class="card">
+          <h3>${title ?? fileName}</h3>
+          ${title === null ? nothing : html`<p class="file">${fileName}</p>`}
+          ${waysOutView(s, fileName)}
+        </li>`)}
       </ul>
     </section>
   `;

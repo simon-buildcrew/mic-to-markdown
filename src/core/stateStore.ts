@@ -237,6 +237,8 @@ export interface MicFileInfo {
 /** A transcript in the folder, and what it covers. */
 export interface TranscriptFile extends ParsedTranscript {
   fileName: string;
+  /** As a failed write leaves it behind. */
+  isEmpty: boolean;
 }
 
 /**
@@ -249,7 +251,8 @@ export async function readTranscripts(workspace: DirHandle): Promise<TranscriptF
   for await (const fileName of workspace.keys()) {
     if (!fileName.endsWith('_transkript.md')) continue;
     try {
-      found.push({ fileName, ...parseTranscript(await (await (await workspace.getFileHandle(fileName)).getFile()).text()) });
+      const file = await (await workspace.getFileHandle(fileName)).getFile();
+      found.push({ fileName, isEmpty: file.size === 0, ...parseTranscript(await file.text()) });
     } catch (e) {
       // Deleted since the folder was listed.
       if (!isNotFound(e)) unreadable.push(`${fileName} (${errorText(e)})`);
