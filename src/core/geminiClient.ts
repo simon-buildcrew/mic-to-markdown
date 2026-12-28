@@ -63,6 +63,15 @@ export interface TranscriptionOptions {
   customVocabulary?: string[];
 }
 
+/** An attempt about to be repeated. `status` is the HTTP status it failed with, undefined when no answer came. */
+export interface Retry {
+  /** The number of the coming attempt; the first attempt is 1. */
+  attempt: number;
+  of: number;
+  waitMs: number;
+  status?: number;
+}
+
 export function buildTranscriptionRequest(mp3: Uint8Array, opts: TranscriptionOptions) {
   const transcription_config: Record<string, unknown> = {
     mode: { type: 'verbatim', diarization_mode: 'speaker', timestamp_granularities: ['word'] },
@@ -147,7 +156,7 @@ function perDayQuota(error: ErrorBody | undefined): boolean {
 
 export async function transcribeChunk(
   mp3: Uint8Array,
-  opts: TranscriptionOptions & { apiKey: string; signal?: AbortSignal; sleep?: (ms: number) => Promise<void>; maxAttempts?: number },
+  opts: TranscriptionOptions & { apiKey: string; signal?: AbortSignal; sleep?: (ms: number) => Promise<void>; maxAttempts?: number; onRetry?: (r: Retry) => void },
   fetchFn: FetchFn,
 ): Promise<Word[]> {
   const { signal, maxAttempts = MAX_ATTEMPTS } = opts;
@@ -159,7 +168,9 @@ export async function transcribeChunk(
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     if (attempt > 0) {
       const backoff = Math.min(BACKOFF_BASE_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS) + Math.random() * 1000;
-      await sleep(Math.max(backoff, asked ?? 0));
+      const waitMs = Math.max(backoff, asked ?? 0);
+      opts.onRetry?.({ attempt: attempt + 1, of: maxAttempts, waitMs, status: lastError?.status });
+      await sleep(waitMs);
       asked = undefined;
     }
     signal?.throwIfAborted();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TranscriptExistsError, geminiTranscriber, transcribeSession, workspaceWriter, type PipelineDeps, type SessionInput } from '../src/core/pipeline';
+import { TranscriptExistsError, geminiTranscriber, transcribeSession, workspaceWriter, type PipelineDeps, type Progress, type SessionInput } from '../src/core/pipeline';
 import type { FetchFn } from '../src/core/geminiClient';
 import { FakeDir } from './fixtures/fakeDir';
 import { serializeState, type StateStore } from '../src/core/stateStore';
@@ -372,6 +372,18 @@ describe('transcribeSession recovers speech Gemini dropped or refused', () => {
     await expect(transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm', signal: controller.signal })).rejects.toThrow(/abort/i);
     expect(c.transcript()).toBeUndefined();
     expect(c.state().sessions).toEqual({});
+  });
+
+  it('reports every request with its chunk, counts the further ones, and reports writing once at the end', async () => {
+    // The chunk at 240 s leaves out 330-540 s, so it sends one further request.
+    const c = conversation(SET, { drop: (r) => (isFullChunk(r) && r.startSec === 240 ? [330, 540] : undefined) });
+    const events: Progress[] = [];
+    await transcribeSession(sessionOf([400, 400]), SET, c.deps, { policy: 'generous', model: 'm', onProgress: (e) => events.push(e) });
+    const both = (chunk: number, extra: number) => [
+      { step: 'encoding', chunk, of: 4, extra },
+      { step: 'transcribing', chunk, of: 4, extra },
+    ];
+    expect(events).toEqual([...both(1, 0), ...both(2, 0), ...both(2, 1), ...both(3, 0), ...both(4, 0), { step: 'writing' }]);
   });
 
   it('stops at 16 extra requests for a chunk Gemini refuses throughout, and notes what is left', async () => {

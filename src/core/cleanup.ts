@@ -52,7 +52,8 @@ export type CleanupPlan =
 
 const recordingKey = (name: string) => name.replace(/_(orig|processed)/i, '');
 
-function statusOf(file: WavEntry, rec: FileRecord | undefined): Recording['status'] {
+/** A recording's status by its state record; `missing` and `incomplete` are described at `Recording.status`. */
+export function recordingStatus(file: Pick<WavEntry, 'sizeBytes' | 'lastModifiedMs'>, rec: FileRecord | undefined): Recording['status'] {
   if (!rec || rec.sizeBytes !== file.sizeBytes || rec.lastModifiedMs !== file.lastModifiedMs) return 'missing';
   if (rec.status === 'transcribed' && rec.errorMessage) return 'incomplete';
   return rec.status;
@@ -77,7 +78,7 @@ function toRecordings(wavFiles: WavEntry[], statuses: Record<string, FileRecord>
         sizeBytes: files.reduce((n, f) => n + f.sizeBytes, 0),
         startedAtMs: main.startedAtMs,
         durationSec: main.durationSec,
-        status: orig ? statusOf(orig, statuses[orig.name]) : 'missing',
+        status: orig ? recordingStatus(orig, statuses[orig.name]) : 'missing',
       };
     })
     .sort((a, b) => a.startedAtMs - b.startedAtMs);

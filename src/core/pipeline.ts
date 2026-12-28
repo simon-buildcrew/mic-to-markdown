@@ -6,7 +6,7 @@
 // transcribed with no transcript anywhere, and the cleanup would then delete it.
 
 import { isNotFound, type DirHandle } from './fs';
-import { GeminiError, MAX_ATTEMPTS, isRefusal, transcribeChunk, type FetchFn, type TranscriptionOptions } from './geminiClient';
+import { GeminiError, MAX_ATTEMPTS, isRefusal, transcribeChunk, type FetchFn, type Retry, type TranscriptionOptions } from './geminiClient';
 import { renderMarkdown } from './markdown';
 import type { StateStore } from './stateStore';
 import { assembleTranscript, firstAppearance, keptWords, linkPair, sameWord, toWall, type ChunkWords, type LinkPolicy, type Word } from './transcript';
@@ -59,6 +59,9 @@ const MAX_EXTRA_REQUESTS = 16;
  * chunk can send 16 of them, so 20 minutes each could hold one chunk for hours.
  */
 const EXTRA_MAX_ATTEMPTS = 4;
+
+/** What a session is doing. `extra` counts a chunk's further requests; it is 0 for its first. */
+export type Progress = { step: 'encoding' | 'transcribing'; chunk: number; of: number; extra: number } | { step: 'writing' };
 
 /** A stretch of a chunk the transcript lacks, with the note that says so. Times are seconds into `piece`. */
 export interface Gap {
@@ -156,6 +159,8 @@ export interface RecoverContext {
   deps: PipelineDeps;
   policy: LinkPolicy;
   signal?: AbortSignal;
+  /** Called before each request is encoded and before it is sent. */
+  onRequest?: (step: 'encoding' | 'transcribing', extra: number) => void;
 }
 
 /**
@@ -186,8 +191,10 @@ export async function recoverChunk(chunk: Chunk, ctx: RecoverContext): Promise<P
     if (capped()) return 'capped';
     const n = requests++;
     signal?.throwIfAborted();
+    ctx.onRequest?.('encoding', n);
     const mp3 = await deps.encode(chunkBlob(ctx.blobs, piece), signal);
     signal?.throwIfAborted();
+    ctx.onRequest?.('transcribing', n);
     try {
       const words = await deps.transcribe(mp3, piece, signal, { maxAttempts: n === 0 ? MAX_ATTEMPTS : EXTRA_MAX_ATTEMPTS });
       return n === 0 ? words : words.map((w) => ({ ...w, speaker: `${w.speaker}#${n}` }));
@@ -333,7 +340,7 @@ export async function transcribeSession(
   s: SessionInput,
   settings: Settings,
   deps: PipelineDeps,
-  opts: { policy: LinkPolicy; model: string; signal?: AbortSignal },
+  opts: { policy: LinkPolicy; model: string; signal?: AbortSignal; onProgress?: (p: Progress) => void },
 ): Promise<{ fileName: string }> {
   const { signal } = opts;
   const first = s.files[0];
@@ -350,8 +357,9 @@ export async function transcribeSession(
   const chunks = planChunks(segments, settings.chunkDurationSec, settings.chunkOverlapSec);
 
   const parts: Part[] = [];
-  for (const chunk of chunks) {
-    parts.push(await recoverChunk(chunk, { blobs, overlapSec: settings.chunkOverlapSec, deps, policy: opts.policy, signal }));
+  for (const [i, chunk] of chunks.entries()) {
+    const onRequest: RecoverContext['onRequest'] = (step, extra) => opts.onProgress?.({ step, chunk: i + 1, of: chunks.length, extra });
+    parts.push(await recoverChunk(chunk, { blobs, overlapSec: settings.chunkOverlapSec, deps, policy: opts.policy, signal, onRequest }));
   }
   signal?.throwIfAborted();
   const transcribed = parts.map((p) => p.cw);
@@ -394,6 +402,7 @@ export async function transcribeSession(
     { model: opts.model, postProcessed: false, links, warnings },
   );
 
+  opts.onProgress?.({ step: 'writing' });
   await deps.writeTranscript(fileName, text);
 
   const now = deps.now().toISOString();
@@ -453,7 +462,7 @@ export function workspaceWriter(dir: DirHandle, opts: { overwrite?: boolean } = 
  * chunk's first request many, its further requests few.
  */
 export function geminiTranscriber(
-  opts: TranscriptionOptions & { apiKey: string; sleep?: (ms: number) => Promise<void> },
+  opts: TranscriptionOptions & { apiKey: string; sleep?: (ms: number) => Promise<void>; onRetry?: (r: Retry) => void },
   fetchFn: FetchFn,
 ): PipelineDeps['transcribe'] {
   return (mp3, _chunk, signal, attempts) => transcribeChunk(mp3, { ...opts, signal, maxAttempts: attempts?.maxAttempts }, fetchFn);

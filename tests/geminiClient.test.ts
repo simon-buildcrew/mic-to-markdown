@@ -163,6 +163,22 @@ describe('transcribeChunk', () => {
       expect(waits.reduce((a, b) => a + b)).toBe(1_200_000);
     });
 
+    it('reports each retry before its wait, with the reason and the wait it then sleeps', async () => {
+      const log: unknown[] = [];
+      const f = fakeFetch([json(503, {}), new TypeError('offline'), json(200, DOC_EXAMPLE)]);
+      await transcribeChunk(
+        new Uint8Array([1]),
+        { ...OPTS, maxAttempts: 4, onRetry: (r) => void log.push(r), sleep: async (ms) => void log.push(ms) },
+        f.fetchFn,
+      );
+      expect(log).toEqual([
+        { attempt: 2, of: 4, waitMs: 5000, status: 503 },
+        5000,
+        { attempt: 3, of: 4, waitMs: 10000, status: undefined },
+        10000,
+      ]);
+    });
+
     it('makes only as many attempts as asked', async () => {
       const waits: number[] = [];
       const f = fakeFetch(Array.from({ length: 5 }, () => json(503, {})));

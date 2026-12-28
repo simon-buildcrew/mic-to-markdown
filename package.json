@@ -12,6 +12,7 @@
     "test:browser": "vitest run --config vitest.browser.config.ts"
   },
   "devDependencies": {
+    "@types/wicg-file-system-access": "2023.10.7",
     "@vitest/browser": "5.1.2",
     "@vitest/browser-playwright": "5.1.2",
     "ajv": "8.20.0",
@@ -25,6 +26,7 @@
   },
   "dependencies": {
     "@ffmpeg/core": "0.12.10",
-    "@ffmpeg/ffmpeg": "0.12.15"
+    "@ffmpeg/ffmpeg": "0.12.15",
+    "lit": "3.3.3"
   }
 }
